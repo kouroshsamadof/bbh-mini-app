@@ -35,6 +35,7 @@ jobs:
           "$RUNNER_TEMP/azizam-tests/bin/python" -m compileall -q bot supervise.py
           "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_cases.py'
           "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_web_auth.py'
+          "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_push.py'
           for script in bot/test_scoring.py bot/test_stats.py; do
             "$RUNNER_TEMP/azizam-tests/bin/python" "$script"
           done

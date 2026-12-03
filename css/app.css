@@ -488,3 +488,14 @@ dialog.closing::backdrop{animation:fade-out 240ms ease forwards}
 .history-card.is-appeal{border-style:dashed}
 
 #appealForm .note{margin-bottom:16px}
+
+/* notifications */
+.push-prompt{display:flex;align-items:center;gap:10px;padding:12px;border-radius:20px;background:color-mix(in srgb,var(--blue) 12%,var(--card));border:2px solid color-mix(in srgb,var(--blue) 45%,var(--line))}
+.push-prompt .todo-text{flex:1;min-width:0}
+.push-prompt .push-go{min-height:40px;padding:0 14px;font-size:.875rem;flex:none}
+.push-prompt .push-later{width:34px;height:34px;flex:none;display:grid;place-items:center;border-radius:12px;box-shadow:none;border:0;background:transparent;color:var(--muted)}
+.push-prompt .push-later svg{width:18px;height:18px}
+.settings-row .row-value{margin-inline-start:auto;color:var(--muted);font-weight:800;font-size:.8125rem}
+.settings-row .row-value.on{color:var(--green)}
+.settings-row .row-value+svg{margin-inline-start:0}
+

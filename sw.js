@@ -2,7 +2,7 @@
    the next open; the cache is only used when the phone is offline. API calls (another
    origin) and anything that isn't a GET are left alone. */
 'use strict';
-const CACHE = 'azizam-shell-v3';
+const CACHE = 'azizam-shell-v4';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest',
   'css/app.css', 'css/league.css',
@@ -42,5 +42,38 @@ self.addEventListener('fetch', event => {
       if (hit) return hit;
       throw err;
     }
+  })());
+});
+
+/* Push notifications (see bot/push.py). Tapping one opens the app on the right screen, reusing
+   an open window when there is one. */
+self.addEventListener('push', event => {
+  let msg = {};
+  try { msg = event.data ? event.data.json() : {}; } catch (_) { msg = { body: event.data && event.data.text() }; }
+  event.waitUntil(self.registration.showNotification(msg.title || 'BBH Brotherhood', {
+    body: msg.body || '',
+    icon: 'assets/app-icons/icon-192.png',
+    badge: 'assets/app-icons/favicon-32.png',
+    tag: msg.tag || undefined,
+    renotify: Boolean(msg.tag),
+    lang: 'fa',
+    dir: 'rtl',
+    data: { url: msg.url || './' },
+  }));
+});
+
+self.addEventListener('notificationclick', event => {
+  event.notification.close();
+  const url = new URL(event.notification.data?.url || './', self.registration.scope);
+  const screen = url.searchParams.get('screen');
+  event.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const win = wins.find(w => w.url.startsWith(self.registration.scope));
+    if (win) {
+      await win.focus();
+      if (screen) win.postMessage({ type: 'open-screen', screen });
+      return;
+    }
+    await self.clients.openWindow(url.href);
   })());
 });

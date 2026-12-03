@@ -32,6 +32,7 @@ import ftext
 import scoring
 import strike_cases
 import bot_league
+import push
 import web_auth
 
 from telegram.request import HTTPXRequest
@@ -1384,8 +1385,10 @@ async def finalize_strike_vote(context: ContextTypes.DEFAULT_TYPE, vid: int):
         return
     j, winner = result["case"], result["winner"]
     strikes, clears, voters = result["strikes"], result["clears"], result["voters"]
-    # Mini App cases have no Telegram message/chat to edit or punish in.
+    # Mini App cases have no Telegram message/chat to edit or punish in; phones with the
+    # home-screen app get the result as a notification instead.
     if not j["chat_id"]:
+        push.notify_case_result(config.DB_PATH, db._conn, db._lock, result)
         return
     votes_line = f"🔴 {ftext.fa_digits(strikes)} — 🟢 {ftext.fa_digits(clears)}   (👥 {ftext.fa_digits(voters)} رأی‌دهنده)"
     target = Target(j["target_id"], j["target_name"], None, [])

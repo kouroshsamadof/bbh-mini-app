@@ -40,6 +40,7 @@ import kudos
 import league
 import reactions
 import scoring
+import push
 import strike_cases
 import uuid
 import web_auth
@@ -179,6 +180,7 @@ def _get_conn():
             _migrate_news_schema(_conn)
             web_auth.ensure_schema(_conn)
             strike_cases.ensure_schema(_conn)
+            push.ensure_schema(_conn)
     return _conn
 
 
@@ -198,6 +200,11 @@ def _react_conn():
 
 def _is_member(user_id):
     return _get_conn().execute("SELECT 1 FROM members WHERE user_id = ?", (user_id,)).fetchone() is not None
+
+
+def _member_name(user_id):
+    row = _get_conn().execute("SELECT full_name FROM members WHERE user_id = ?", (user_id,)).fetchone()
+    return row["full_name"] if row else None
 
 
 def _can_create_case(user):
@@ -369,7 +376,7 @@ def get_strike_votes(chat_id: int | None = None, user_id=None, history=False):
         due = _get_conn().execute("SELECT id, closes_at FROM strike_votes WHERE chat_id = 0 AND status = 'open'").fetchall()
         for case in due:
             if strike_cases.parse_time(case["closes_at"]) <= strike_cases.utc_now():
-                strike_cases.finish_case(_get_conn(), case["id"])
+                push.notify_case_result(DB_PATH, _get_conn(), _lock, strike_cases.finish_case(_get_conn(), case["id"]))
     status = "closed" if history else "open"
     if chat_id is not None:
         rows = _get_conn().execute(
@@ -490,6 +497,13 @@ class Handler(BaseHTTPRequestHandler):
         path = parsed_path[0]
         if path == "/health":
             self._send_json(200, {"ok": True, "service": "bbh-mini-api", "time": _now()})
+            return
+        if path == "/api/push/key":
+            try:
+                self._send_json(200, {"publicKey": push.public_key(DB_PATH)})
+            except Exception:
+                logger.exception("push key unavailable")
+                self._send_json(503, {"error": "push unavailable"})
             return
         if path == "/api/me":
             user = _request_user(self.headers)
@@ -796,6 +810,8 @@ class Handler(BaseHTTPRequestHandler):
             except kudos.KudosError as error:
                 self._send_json(error.status, {"error": str(error)})
                 return
+            push.send(DB_PATH, _get_conn(), _lock, "✨ یک امتیاز مثبت گرفتی", f"از {row['full_name']}: {(data.get('reason') or '').strip()[:140]}",
+                      "./?screen=news", f"plus-{pid}", to=[target])
             self._send_json(200, {"ok": True, "id": pid})
             return
 
@@ -858,7 +874,33 @@ class Handler(BaseHTTPRequestHandler):
             except strike_cases.CaseError as error:
                 self._send_json(error.status, {"error": str(error), "vid": error.case_id})
                 return
+            push.notify_case_opened(DB_PATH, _get_conn(), _lock, vid, target_id, _member_name(target_id),
+                                    user["id"], (user["first_name"] + " " + user["last_name"]).strip(), reason.strip() or None, minutes)
             self._send_json(200, {"ok": True, "vid": vid})
+            return
+
+        if parsed_path in ("/api/push/subscribe", "/api/push/unsubscribe", "/api/push/status", "/api/push/test"):
+            conn = _get_conn()
+            sub = data.get("subscription") if parsed_path == "/api/push/subscribe" else None
+            endpoint = (sub or {}).get("endpoint") if isinstance(sub, dict) else data.get("endpoint")
+            try:
+                with _lock:
+                    if parsed_path == "/api/push/subscribe":
+                        push.subscribe(conn, user["id"], sub)
+                    elif parsed_path == "/api/push/unsubscribe":
+                        push.unsubscribe(conn, user["id"], str(endpoint or ""))
+                    elif parsed_path == "/api/push/status":
+                        self._send_json(200, {"ok": True, "subscribed": push.is_subscribed(conn, user["id"], str(endpoint or ""))})
+                        return
+            except push.PushError as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            if parsed_path == "/api/push/test":
+                sent = push.send(DB_PATH, conn, _lock, "🔔 اعلان‌ها روشن است", "از این به بعد پرونده‌ها و خبرهای تازه را همین‌جا می‌بینی.",
+                                 "./", "test", to=[user["id"]])
+                self._send_json(200, {"ok": True, "sent": sent})
+                return
+            self._send_json(200, {"ok": True})
             return
 
         if parsed_path == "/api/strike-appeal":
@@ -886,6 +928,10 @@ class Handler(BaseHTTPRequestHandler):
             except strike_cases.CaseError as error:
                 self._send_json(error.status, {"error": str(error), "vid": error.case_id})
                 return
+            appealed = _get_conn().execute("SELECT target_id FROM strike_votes WHERE id = ?", (vid,)).fetchone()
+            push.notify_case_opened(DB_PATH, _get_conn(), _lock, vid, appealed["target_id"], _member_name(appealed["target_id"]),
+                                    user["id"], (user["first_name"] + " " + user["last_name"]).strip(), reason.strip() or None,
+                                    minutes, appeal_of=case_id)
             self._send_json(200, {"ok": True, "vid": vid})
             return
 
@@ -923,6 +969,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json(409, {"error": "voting is still open"})
                     return
                 result = strike_cases.finish_case(_get_conn(), vid)
+                push.notify_case_result(DB_PATH, _get_conn(), _lock, result)
             self._send_json(200, {"ok": True, "winner": result["winner"] if result else sv["winner"]})
             return
 
@@ -979,6 +1026,8 @@ class Handler(BaseHTTPRequestHandler):
                     (0, user["id"], user["first_name"], content, _now()),
                 )
                 news_id = cur.lastrowid
+            push.send(DB_PATH, _get_conn(), _lock, f"📰 خبر تازه از {user['first_name'] or 'یک عضو'}",
+                      content[:160], "./?screen=news", f"news-{news_id}", exclude={user["id"]})
             self._send_json(200, {"ok": True, "id": news_id})
             return
 

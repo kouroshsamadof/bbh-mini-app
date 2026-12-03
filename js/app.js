@@ -344,6 +344,7 @@ function homeView() {
         : !TG_AUTH && state.mode !== 'loading' && state.mode !== 'offline' ? `<button class="btn on-card wide" data-action="login">${i('send')}ورود با تلگرام</button>` : ''}
     </section>
     <div class="stack">
+      ${pushPrompt()}
       <section><div class="section-heading"><h2>امروز</h2>${state.cases.length ? `<button class="link-btn" data-go="cases">همه‌ی پرونده‌ها ${i('chevron-left')}</button>` : ''}</div>
         <div class="todo">${todo.join('')}</div>
         ${others.length ? `<div class="surface compact-list">${others.slice(0, 3).map(c => `<button class="compact-row" data-go="cases">${person(memberById(c.target_id) || { id: c.target_id, name: c.target_name }, c.target_id === ME_ID ? 'درباره‌ی توست' : c.my_vote ? 'رأی‌ات ثبت شده' : 'منتظر رأی تو')}<span class="muted small">دیدن</span>${i('chevron-left')}</button>`).join('')}</div>` : ''}
@@ -463,6 +464,7 @@ function settingsList() {
     <button class="settings-row" data-action="history">${i('clock-3')}<span>تاریخچه‌ی پرونده‌ها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="rules">${i('shield-check')}<span>قانون دادگاه و امتیازها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="theme">${i(theme() === 'dark' ? 'sun' : 'moon')}<span>${theme() === 'dark' ? 'حالت روشن' : 'حالت تیره'}</span>${i('chevron-left')}</button>
+    ${pushRow()}
     ${STANDALONE ? '' : `<button class="settings-row" data-action="install">${i('arrow-down-to-line')}<span>نصب روی صفحه‌ی گوشی</span>${i('chevron-left')}</button>`}
     ${appSession ? `<button class="settings-row" data-action="logout">${i('log-out')}<span>خروج از حساب در این گوشی</span>${i('chevron-left')}</button>` : ''}
   </section>`;
@@ -634,6 +636,78 @@ async function promptInstall() {
   installEvent = null;
   if (choice?.outcome === 'accepted') { closeSheet(); showToast('BBH Brotherhood نصب شد.'); }
 }
+/* ---------------------------------------------------------- notifications (home-screen app) */
+/* Web Push: the phone gives us a subscription, the server (bot/push.py) sends to it. iPhones
+   only allow this for the installed app (iOS 16.4+), so Safari tabs are asked to install first.
+   Inside Telegram the bot already messages people, so this stays off there. */
+const PUSH_DISMISS_KEY = 'azizam-push-dismissed';
+const PUSH_OK = !TG_AUTH && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let pushState = 'unknown';   // on | off | denied | needs-install | unsupported
+const b64ToBytes = str => Uint8Array.from(atob((str + '='.repeat((4 - str.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function pushSubscription() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+async function readPushState() {
+  if (TG_AUTH) pushState = 'unsupported';
+  else if (!PUSH_OK) pushState = IOS && !STANDALONE ? 'needs-install' : 'unsupported';
+  else if (Notification.permission === 'denied') pushState = 'denied';
+  else {
+    const sub = await pushSubscription().catch(() => null);
+    pushState = sub && Notification.permission === 'granted' ? 'on' : 'off';
+    if (sub && SIGNED_IN) post('/api/push/subscribe', { subscription: sub.toJSON() });   // keep it filed under this account
+  }
+  return pushState;
+}
+async function enablePush() {
+  if (!SIGNED_IN) { loginSheet(); return; }
+  if (pushState === 'needs-install') { installSheet(); return; }
+  if (!PUSH_OK) { showToast('این مرورگر اعلان را پشتیبانی نمی‌کند.', 'warn'); return; }
+  const perm = await Notification.requestPermission();   // first thing in the tap, as browsers require
+  if (perm !== 'granted') {
+    pushState = perm === 'denied' ? 'denied' : 'off';
+    showToast(perm === 'denied' ? 'اعلان‌ها در تنظیمات گوشی بسته است.' : 'اعلان روشن نشد.', 'warn');
+    render();
+    return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const key = await fetch(API_BASE + '/api/push/key').then(r => r.json());
+    const sub = await reg.pushManager.getSubscription()
+      || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key.publicKey) });
+    const { status } = await post('/api/push/subscribe', { subscription: sub.toJSON() });
+    if (status !== 200) throw new Error('not saved');
+    pushState = 'on';
+    haptic('medium');
+    showToast('اعلان‌ها روشن شد.');
+    post('/api/push/test');
+  } catch (_) {
+    showToast('اعلان روشن نشد — دوباره امتحان کن.', 'bad');
+  }
+  render();
+}
+async function disablePush() {
+  const sub = await pushSubscription().catch(() => null);
+  if (sub) {
+    await post('/api/push/unsubscribe', { endpoint: sub.endpoint });
+    await sub.unsubscribe().catch(() => null);
+  }
+  pushState = 'off';
+  showToast('اعلان‌ها خاموش شد.');
+  render();
+}
+function pushRow() {
+  if (TG_AUTH || !SIGNED_IN && pushState !== 'needs-install' || pushState === 'unsupported' || pushState === 'unknown') return '';
+  const value = { on: 'روشن', off: 'خاموش', denied: 'در تنظیمات گوشی بسته است', 'needs-install': 'اول نصبش کن' }[pushState];
+  return `<button class="settings-row" data-action="push-toggle">${i('bell')}<span>اعلان‌ها</span><small class="row-value ${pushState === 'on' ? 'on' : ''}">${value}</small>${i('chevron-left')}</button>`;
+}
+function pushPrompt() {
+  if (TG_AUTH || !SIGNED_IN || state.mode !== 'live' || (pushState !== 'off' && pushState !== 'needs-install')) return '';
+  try { if (localStorage.getItem(PUSH_DISMISS_KEY)) return ''; } catch (_) { /* ok */ }
+  const install = pushState === 'needs-install';
+  return `<div class="push-prompt"><span class="todo-ico blue">${i('bell')}</span><span class="todo-text"><strong>خبردار شو</strong><small>${install ? 'برای اعلان پرونده و خبر تازه، اول اپ را روی صفحه‌ی گوشی نصب کن.' : 'پرونده یا خبر تازه آمد، همان لحظه می‌فهمی.'}</small></span><button class="btn primary push-go" data-action="push-toggle">${install ? 'نصب' : 'روشن کن'}</button><button class="icon-btn push-later" data-action="push-dismiss" aria-label="بعداً">${i('x')}</button></div>`;
+}
+
 function registerWorker() {
   // Offline shell for the installed app. Not inside Telegram, where the Mini App stays as it was.
   if (TG_AUTH || !('serviceWorker' in navigator)) return;
@@ -790,6 +864,13 @@ document.addEventListener('click', async ev => {
   if (a === 'history') { state.caseView = 'history'; showScreen('cases'); }
   if (a === 'back') history.back();
   if (a === 'appeal') appealSheet(Number(el.dataset.case));
+  if (a === 'push-toggle') {
+    if (pushState === 'on') confirmSheet('خاموش کردن اعلان‌ها', 'دیگر خبر پرونده‌ها و خبرهای تازه روی این گوشی نمی‌آید.', 'push-off', '', 'خاموش کن');
+    else if (pushState === 'denied') showToast('از تنظیمات گوشی، اعلان‌های این اپ را باز کن.', 'warn');
+    else enablePush();
+  }
+  if (a === 'push-off') { closeSheet(); disablePush(); }
+  if (a === 'push-dismiss') { try { localStorage.setItem(PUSH_DISMISS_KEY, '1'); } catch (_) { /* ok */ } render(); }
   if (a === 'case-view') { state.caseView = el.dataset.view; render(); }
   if (a === 'react-picker') { const id = Number(el.dataset.news); state.picker = state.picker === id ? null : id; render(); }
   if (a === 'react') {
@@ -1023,9 +1104,13 @@ async function init() {
   setupShell();
   registerWorker();
   if (!TG_AUTH && !appSession && readStore(PENDING_KEY)) loginSheet();   // came back from Telegram
+  navigator.serviceWorker?.addEventListener('message', ev => { if (ev.data?.type === 'open-screen') showScreen(ev.data.screen); });
   await loadAll();
   render();
   $('#content').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
+  const wanted = new URLSearchParams(location.search).get('screen');   // opened from a notification
+  if (wanted) { history.replaceState({ screen: 'home' }, '', location.pathname); if (TITLES[wanted] && wanted !== 'home') showScreen(wanted); }
+  readPushState().then(() => { if (state.screen === 'home' || state.screen === 'me') render(); });
   setInterval(() => { if (document.visibilityState === 'visible' && state.mode === 'live' && !sheet().open) refresh(); }, 60000);
 }
 document.addEventListener('DOMContentLoaded', init);
