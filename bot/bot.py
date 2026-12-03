@@ -31,6 +31,7 @@ import db as database
 import ftext
 import scoring
 import strike_cases
+import bot_league
 
 from telegram.request import HTTPXRequest
 
@@ -1512,6 +1513,8 @@ def main() -> None:
     ]
     for name, handler in simple_commands:
         app.add_handler(CommandHandler(name, handler))
+
+    bot_league.register(app, db, is_master)
 
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, word_router), group=1)
     app.add_handler(CallbackQueryHandler(stat_vote_callback, pattern=r"^svote:(approve|reject|close):\d+$"))

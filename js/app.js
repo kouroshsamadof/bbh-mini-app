@@ -264,6 +264,7 @@ function showScreen(name) {
   if (target) target.classList.add('active');
   $$('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.screen === name));
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  if (name === 'league' && window.onLeagueShow) window.onLeagueShow();
 }
 
 /* ---------------------------------------------------------- خانه */
