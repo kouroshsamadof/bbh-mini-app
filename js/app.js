@@ -71,6 +71,7 @@ const apiCall = async (path, opts = {}) => {
 
 const state = loadLocalState() || defaultLocalState();
 let isAdmin = false;
+let canCreateCase = false;
 
 const applyMembers = list => {
   state.members.length = 0;
@@ -91,7 +92,7 @@ async function refreshState() {
   // حالت زنده — داخل تلگرام
   if (IN_TELEGRAM) {
     const meRes = await apiCall('/api/me');
-    if (meRes) isAdmin = !!meRes.isAdmin;
+    if (meRes) { isAdmin = !!meRes.isAdmin; canCreateCase = !!meRes.canCreateCase; }
     const res = await apiCall('/api/state');
     if (res && Array.isArray(res.members) && res.members.length > 0) {
       applyMembers(res.members);
@@ -496,7 +497,11 @@ function renderStrikeVotes() {
   const votes = state.strikeVotes || [];
   // Show/hide strike actions card based on admin status
   const actionsCard = $('#strikeActionsCard');
-  if (actionsCard) actionsCard.style.display = isAdmin ? 'block' : 'none';
+  if (actionsCard) actionsCard.style.display = canCreateCase ? 'block' : 'none';
+  for (const id of ['removeStrikeBtn', 'clearStrikesBtn']) {
+    const button = document.getElementById(id);
+    if (button) button.hidden = !isAdmin;
+  }
   if (votes.length === 0) {
     box.innerHTML = `<div class="empty-state">⚖️ هیچ رأی‌گیری استرایک بازی وجود ندارد.</div>`;
     return;
@@ -651,6 +656,7 @@ async function startStrikeVote() {
   const note = $('#strikeActionNote');
   const targetId = parseInt(sel?.value);
   if (!targetId) { if (note) note.textContent = '❌ ابتدا یک عضو را انتخاب کن.'; return; }
+  if (targetId === ME_ID) { if (note) note.textContent = 'نمی‌توانید برای خودتان پرونده ثبت کنید.'; return; }
   const target = MEMBERS.find(m => m.id === targetId);
   if (!target) { if (note) note.textContent = '❌ عضو یافت نشد.'; return; }
   const reason = (reasonInput?.value || '').trim() || null;
