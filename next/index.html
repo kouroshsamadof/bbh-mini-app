@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="fa" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#131f24">
+  <title>عزیزم</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="css/app.css?v=20261203-bubbly1">
+  <link rel="stylesheet" href="css/league.css?v=20261203-bubbly1">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <button class="brand" data-go="home" aria-label="عزیزم، خانه"><span class="brand-symbol" id="brandIcon"></span><span class="brand-text">عزیزم</span></button>
+      <button class="menu-toggle" data-action="menu" type="button" aria-haspopup="dialog"><span>منو</span><span id="menuChevron"></span></button>
+    </div>
+  </header>
+  <div class="status-bar" id="statusBar" hidden></div>
+  <main id="content" tabindex="-1"></main>
+  <nav class="main-nav" aria-label="صفحه‌های اصلی">
+    <button class="nav-btn" data-screen="home"><span class="nav-ic" data-icon="house"></span><span>خانه</span></button>
+    <button class="nav-btn" data-screen="cases"><span class="nav-ic" data-icon="scale"></span><span>پرونده‌ها</span><span class="nav-dot" id="caseBadge" hidden></span></button>
+    <button class="nav-btn" data-screen="league"><span class="nav-ic" data-icon="flame"></span><span>لیگ</span></button>
+    <button class="nav-btn" data-screen="me"><span class="nav-ic" data-icon="user-round"></span><span>من</span></button>
+  </nav>
+  <dialog id="sheet" aria-labelledby="sheetTitle"><div id="sheetBody"></div></dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="../js/config.js?v=2"></script>
+  <script src="js/icons.js?v=20261203-bubbly1"></script>
+  <script src="js/app.js?v=20261203-bubbly1"></script>
+  <script src="js/league.js?v=20261203-bubbly1"></script>
+</body>
+</html>
