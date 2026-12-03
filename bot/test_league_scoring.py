@@ -63,6 +63,16 @@ class LeagueScoring(unittest.TestCase):
         self.assertEqual(s.last_place_outcome(rows([5, 5])), {"kind": "coin", "ids": [1, 2]})
         self.assertEqual(s.last_place_outcome(rows([5])), {"kind": "none", "ids": []})
 
+    def test_short_season_has_fewer_weeks_and_doubles_the_last(self):
+        self.assertEqual(s.n_weeks(18), 3)
+        self.assertEqual(s.week_range(3, 18), (15, 18))
+        self.assertEqual(s.week_of(18, 18), 3)
+        self.assertEqual(s.n_weeks(31), 4)
+        self.assertEqual(s.n_weeks(7), 1)
+        checks = {15: {"water"}, 14: {"read"}}
+        self.assertEqual(s.day_points(checks, set(), H, 15, 18), 20)   # last week of an 18-day season
+        self.assertEqual(s.day_points(checks, set(), H, 14, 18), 10)
+
     def test_shared_champions(self):
         rows = [{"user_id": 1, "points": 50}, {"user_id": 2, "points": 50}, {"user_id": 3, "points": 10}]
         self.assertEqual(s.top_tied(rows), [1, 2])

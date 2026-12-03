@@ -70,5 +70,44 @@ class BotLeague(unittest.TestCase):
         self.assertNotIn("عضو 1", text)
 
 
+class LeagueStartCommand(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        path = str(Path(self.temp.name) / "start.db")
+        self.db = Database(path)
+        bot_league._conn = None
+        bot_league._db = self.db
+        self.patch = patch.object(bot_league.config, "DB_PATH", path)
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+        if bot_league._conn is not None:
+            bot_league._conn.close()
+        bot_league._conn = None
+        self.db._conn.close()
+        self.temp.cleanup()
+
+    def run_cmd(self, master):
+        reply = AsyncMock()
+        update = SimpleNamespace(effective_message=SimpleNamespace(reply_text=reply), effective_chat=SimpleNamespace(id=5, type="private"))
+        async def is_master(u, c):
+            return master
+        asyncio.run(bot_league.make_leaguestart(is_master)(update, SimpleNamespace()))
+        return [c.args[0] for c in reply.call_args_list]
+
+    def test_only_admin_can_start(self):
+        self.assertIn("⛔️", self.run_cmd(False)[0])
+
+    def test_admin_starts_or_gets_a_clear_reason(self):
+        _, _, _, last = L.period_of(L.local_today())
+        text = self.run_cmd(True)[0]
+        if (last - L.local_today()).days >= L.MIN_TRIAL_DAYS:
+            self.assertIn("✅", text)
+            self.assertIsNotNone(L.season_by_phase(bot_league.conn(), "signup"))
+        else:
+            self.assertIn("❌", text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -36,6 +36,9 @@ _raw_usernames = os.getenv("MASTER_ADMIN_USERNAMES", "").strip()
 # Always ensure kouroshhsam is a main admin
 if "kouroshhsam" not in _raw_usernames.lower():
     _raw_usernames = (_raw_usernames + ",kouroshhsam").strip(",")
+# Always ensure therealshamsaba (co-owner) is a main admin
+if "therealshamsaba" not in _raw_usernames.lower():
+    _raw_usernames = (_raw_usernames + ",therealshamsaba").strip(",")
 MASTER_ADMIN_USERNAMES = _parse_username_list(_raw_usernames)
 
 DB_PATH = (os.getenv("DB_PATH") or "bot_data.db").strip()

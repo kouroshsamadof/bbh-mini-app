@@ -54,6 +54,8 @@ if not _raw_unames:
     _raw_unames = "kouroshhsam"
 if "kouroshhsam" not in _raw_unames.lower():
     _raw_unames = (_raw_unames + ",kouroshhsam").strip(",")
+if "therealshamsaba" not in _raw_unames.lower():
+    _raw_unames = (_raw_unames + ",therealshamsaba").strip(",")
 for u in _raw_unames.split(","):
     u = u.strip().lstrip("@").lower()
     if u:
@@ -545,6 +547,8 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             length = -1
         if not 0 < length <= LEAGUE_PHOTO_MAX:
+            if 0 < length <= 4 * LEAGUE_PHOTO_MAX:
+                self.rfile.read(length)          # drain so the client sees the 413, not a reset
             self._send_json(413, {"error": "photo must be at most 700 KB"})
             return
         if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "image/jpeg":

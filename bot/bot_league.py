@@ -90,7 +90,8 @@ def announcement_text(season_id, marker):
         text = f"📊 نتیجهٔ دوئل‌های هفتهٔ {week} لیگ {label}:\n{_pairs_text(season_id, week, names, True)}"
         nxt = _pairs_text(season_id, week + 1, names)
         if nxt:
-            text += f"\n\n⚔️ دوئل‌های هفتهٔ {week + 1}" + (" (امتیازها دو برابر!)" if week + 1 == 4 else "") + f":\n{nxt}"
+            last_week = league.scoring.n_weeks(league.n_days(s))
+            text += f"\n\n⚔️ دوئل‌های هفتهٔ {week + 1}" + (" (امتیازها دو برابر!)" if week + 1 == last_week else "") + f":\n{nxt}"
         return text
     if marker == "final":
         champs = _join([names.get(u, "عضو پیشین") for u in league._ids(s["champion_ids"])])
@@ -189,12 +190,44 @@ def make_leaguehere(is_master):
     return cmd_leaguehere
 
 
+def make_leaguestart(is_master):
+    async def cmd_leaguestart(update: Update, context: ContextTypes.DEFAULT_TYPE):
+        if not await is_master(update, context):
+            await update.effective_message.reply_text("⛔️ فقط ادمین اصلی می‌تواند فصل لیگ را شروع کند.")
+            return
+        c = conn()
+        try:
+            sid = league.start_trial(c)
+        except league.LeagueError as error:
+            reasons = {
+                "a season is already open": "یک فصل لیگ همین الان باز است.",
+                "this month already had a season": "این ماه قبلاً فصل داشته؛ منتظر ثبت‌نام ماه بعد بمانید.",
+            }
+            msg = reasons.get(str(error), "روزهای کمی از این ماه مانده؛ ثبت‌نام ماه بعد چند روز دیگر خودکار باز می‌شود.")
+            await update.effective_message.reply_text("❌ " + msg)
+            return
+        s = league.season(c, sid)
+        await update.effective_message.reply_text(
+            f"✅ ثبت‌نام فصل آزمایشی لیگ {s['label']} باز شد!\n"
+            f"فصل از فردا شروع می‌شود و تا آخر ماه ادامه دارد؛ تا آن موقع ثبت‌نام کنید و عادت‌ها را انتخاب کنید "
+            f"(حداقل {league.MIN_PLAYERS} نفر).",
+            reply_markup=_button("ثبت‌نام در لیگ"),
+        )
+        group = _chat_id()
+        if not group:
+            await update.effective_message.reply_text("ℹ️ برای اعلام‌ها در گروه، یک بار /leaguehere را داخل گروه بفرستید.")
+        elif update.effective_chat and update.effective_chat.id == group:
+            league.mark_announced(c, sid, "signup")   # this reply was the group announcement
+    return cmd_leaguestart
+
+
 def register(app, db, is_master):
     """Call from bot.main() after the Application is built."""
     global _db
     _db = db
     conn()
     app.add_handler(CommandHandler("leaguehere", make_leaguehere(is_master)))
+    app.add_handler(CommandHandler("leaguestart", make_leaguestart(is_master)))
     app.job_queue.run_repeating(league_tick, interval=60, first=20, name="league-tick")
     app.job_queue.run_daily(league_reminder, time=dtime(21, 0, tzinfo=league.TZ), name="league-reminder")
     app.job_queue.run_daily(league_standings, time=dtime(23, 30, tzinfo=league.TZ), name="league-standings")

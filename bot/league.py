@@ -227,7 +227,7 @@ def _closed_duels(conn, season_id):
 
 def compute_standings(conn, s, upto_day=None):
     upto = upto_day if upto_day is not None else min(n_days(s), max(0, day_no(s, local_today())))
-    return scoring.standings(_players(conn, s), season_habits(conn, s["id"]), upto, _closed_duels(conn, s["id"]))
+    return scoring.standings(_players(conn, s), season_habits(conn, s["id"]), upto, _closed_duels(conn, s["id"]), n_days(s))
 
 
 # ------------------------------------------------------------------ sign-up
@@ -575,7 +575,7 @@ def advance(conn, now=None):
         # 4. Close finished weeks, pair the next ones, finish the season.
         for s in conn.execute("SELECT * FROM league_seasons WHERE phase = 'active'").fetchall():
             total = n_days(s)
-            for week in range(1, scoring.WEEKS + 1):
+            for week in range(1, scoring.n_weeks(total) + 1):
                 first, last = scoring.week_range(week, total)
                 if day_of(s, last) >= today:
                     _pair_week(conn, s, week)
@@ -637,6 +637,37 @@ def coin_flip(conn, user_id, season_id, is_admin=False):
         loser = _flip(conn, s, [])
         conn.commit()
         return loser
+    except Exception:
+        conn.rollback()
+        raise
+
+
+MIN_TRIAL_DAYS = 7
+
+
+def start_trial(conn, now=None):
+    """Admin: open sign-up now for a trial season from tomorrow to the end of this month.
+
+    Normal sign-up for next month still opens in the last days of this month.
+    """
+    now = now or utc_now()
+    today = local_today(now)
+    key, label, _, last = period_of(today)
+    first = today + timedelta(days=1)
+    if (last - first).days + 1 < MIN_TRIAL_DAYS:
+        raise LeagueError("too few days left this month; wait for next month's sign-up", 409)
+    _tx(conn)
+    try:
+        if conn.execute("SELECT 1 FROM league_seasons WHERE phase IN ('signup','active')").fetchone():
+            raise LeagueError("a season is already open", 409)
+        if conn.execute("SELECT 1 FROM league_seasons WHERE period = ?", (key,)).fetchone():
+            raise LeagueError("this month already had a season", 409)
+        sid = conn.execute(
+            "INSERT INTO league_seasons(period, label, phase, starts_on, ends_on, created_at) VALUES (?,?, 'signup', ?, ?, ?)",
+            (key, label, first.isoformat(), last.isoformat(), iso(now)),
+        ).lastrowid
+        conn.commit()
+        return sid
     except Exception:
         conn.rollback()
         raise
@@ -724,7 +755,7 @@ def _active_view(conn, s, user_id, now):
     players = _players(conn, s)
     names = _names(conn)
     upto = dn if s["phase"] == "active" else total
-    rows = scoring.standings(players, habits, upto, _closed_duels(conn, s["id"]))
+    rows = scoring.standings(players, habits, upto, _closed_duels(conn, s["id"]), total)
     today_rows = {}
     if s["phase"] == "active":
         for r in conn.execute(
@@ -738,7 +769,7 @@ def _active_view(conn, s, user_id, now):
     } for r in rows]
     joined = user_id in players
     freezes = conn.execute("SELECT day FROM league_freezes WHERE season_id = ? AND user_id = ?", (s["id"], user_id)).fetchall()
-    week = scoring.week_of(dn)
+    week = scoring.week_of(dn, total)
     duel = None
     if joined and s["phase"] == "active":
         d = conn.execute("SELECT * FROM league_duels WHERE season_id = ? AND week = ? AND (a_id = ? OR b_id = ?)", (s["id"], week, user_id, user_id)).fetchone()
@@ -766,7 +797,7 @@ def _active_view(conn, s, user_id, now):
     return {
         "id": s["id"], "period": s["period"], "label": s["label"], "phase": s["phase"],
         "startsOn": s["starts_on"], "endsOn": s["ends_on"], "day": dn, "days": total, "week": week,
-        "doublePoints": week == scoring.WEEKS, "habits": _habit_meta(conn, habits),
+        "doublePoints": week == scoring.n_weeks(total), "habits": _habit_meta(conn, habits),
         "standings": standings, "todayCheckins": today_rows, "joined": joined,
         "me": {"today": today_rows.get(user_id, []), "freezesLeft": MAX_FREEZES - len(freezes),
                "frozenToday": any(r[0] == today.isoformat() for r in freezes)} if joined else None,

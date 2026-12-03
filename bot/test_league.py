@@ -178,6 +178,32 @@ class LeagueService(unittest.TestCase):
         loser = L.coin_flip(self.conn, 2, s["id"])
         self.assertEqual(L.coin_flip(self.conn, 3, s["id"]), loser)
 
+    # ------------------------------------------------------------ trial season
+
+    def test_trial_season_starts_tomorrow_and_runs_to_month_end(self):
+        now = at(self.start + timedelta(days=9))           # day 10 of a month
+        sid = L.start_trial(self.conn, now)
+        s = L.season(self.conn, sid)
+        self.assertEqual(s["phase"], "signup")
+        self.assertEqual(s["starts_on"], (self.start + timedelta(days=10)).isoformat())
+        self.assertEqual(s["ends_on"], self.end.isoformat())
+        with self.assertRaises(L.LeagueError):
+            L.start_trial(self.conn, now)                   # already open
+        for p in (1, 2, 3):
+            L.vote_habits(self.conn, p, ["water"], now)
+        L.advance(self.conn, at(self.start + timedelta(days=10), 0))
+        active = L.season_by_phase(self.conn, "active")
+        self.assertEqual(active["id"], sid)
+        weeks = L.scoring.n_weeks(L.n_days(active))
+        L.advance(self.conn, at(self.end + timedelta(days=1), 0))
+        closed = self.conn.execute("SELECT COUNT(DISTINCT week) FROM league_duels WHERE season_id = ? AND status = 'closed'", (sid,)).fetchone()[0]
+        self.assertEqual(closed, weeks)
+        self.assertEqual(L.season(self.conn, sid)["phase"], "finished")
+
+    def test_trial_refused_near_month_end(self):
+        with self.assertRaises(L.LeagueError):
+            L.start_trial(self.conn, at(self.end - timedelta(days=3)))
+
     # ------------------------------------------------------------ announcements & state
 
     def test_announcements_are_marked_once(self):
