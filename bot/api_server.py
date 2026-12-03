@@ -30,8 +30,10 @@ load_dotenv()
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import league
 import scoring
 import strike_cases
+import uuid
 
 logging.basicConfig(
     format="%(asctime)s — %(levelname)s — %(message)s",
@@ -74,6 +76,36 @@ PORT = int(os.environ.get("PORT", os.environ.get("API_PORT", "8787")))
 
 _lock = threading.RLock()
 _conn = None
+INIT_DATA_MAX_AGE = int(os.environ.get("INIT_DATA_MAX_AGE", str(24 * 3600)))
+LEAGUE_PHOTO_DIR = os.environ.get("LEAGUE_PHOTO_DIR") or os.path.join(os.path.dirname(os.path.abspath(DB_PATH)), "league_photos")
+LEAGUE_PHOTO_MAX = 700 * 1024
+_league_ready = None
+
+
+def _league_conn():
+    """API connection with the league tables guaranteed to exist."""
+    global _league_ready
+    conn = _get_conn()
+    if _league_ready is not conn:
+        with _lock:
+            league.ensure_schema(conn)
+        _league_ready = conn
+    return conn
+
+
+def _photo_file(relative):
+    root = os.path.realpath(LEAGUE_PHOTO_DIR)
+    full = os.path.realpath(os.path.join(root, relative or ""))
+    return full if full.startswith(root + os.sep) else None
+
+
+def _delete_photo(relative):
+    full = _photo_file(relative) if relative else None
+    if full and os.path.exists(full):
+        try:
+            os.remove(full)
+        except OSError:
+            logger.warning("could not delete league photo %s", relative)
 
 
 def _now() -> str:
@@ -161,6 +193,11 @@ def validate_init_data(init_data: str, token: str) -> dict | None:
     secret = hmac.new(b"WebAppData", token.encode(), hashlib.sha256).digest()
     calc = hmac.new(secret, data_check.encode(), hashlib.sha256).hexdigest()
     if not hmac.compare_digest(calc, received_hash):
+        return None
+    try:
+        if time.time() - int(parsed.get("auth_date", "0")) > INIT_DATA_MAX_AGE:
+            return None
+    except ValueError:
         return None
     try:
         parsed["user"] = json.loads(parsed["user"]) if "user" in parsed else None
@@ -456,13 +493,160 @@ class Handler(BaseHTTPRequestHandler):
             my_ratings = get_my_stat_ratings(user["id"])
             self._send_json(200, {"averages": avgs, "myRatings": my_ratings})
             return
+        if path == "/api/league":
+            user = _require_user(self.headers.get("X-Init-Data"))
+            if not user:
+                self._send_json(401, {"error": "not authorized"})
+                return
+            conn = _league_conn()
+            with _lock:
+                try:
+                    league.advance(conn)
+                except Exception:
+                    logger.exception("league advance failed")
+                state = league.state(conn, user["id"])
+            self._send_json(200, state)
+            return
+        if path.startswith("/api/league/photo/"):
+            user = _require_user(self.headers.get("X-Init-Data"))
+            if not user:
+                self._send_json(401, {"error": "not authorized"})
+                return
+            if not _can_create_case(user):
+                self._send_json(403, {"error": "register to see photos"})
+                return
+            tail = path.rsplit("/", 1)[-1]
+            relative = league.photo_path(_league_conn(), int(tail)) if tail.isdigit() else None
+            full = _photo_file(relative) if relative else None
+            if not full or not os.path.exists(full):
+                self._send_json(404, {"error": "photo not found"})
+                return
+            with open(full, "rb") as fh:
+                body = fh.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "private, max-age=86400")
+            for k, v in _cors_headers():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+            return
         self._send_json(404, {"error": "not found"})
 
+    def _league_photo_upload(self, user, query):
+        qs = dict(parse_qsl(query))
+        checkin = qs.get("checkin", "")
+        if not checkin.isdigit():
+            self._send_json(400, {"error": "checkin required"})
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = -1
+        if not 0 < length <= LEAGUE_PHOTO_MAX:
+            self._send_json(413, {"error": "photo must be at most 700 KB"})
+            return
+        if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "image/jpeg":
+            self._send_json(415, {"error": "send a JPEG image"})
+            return
+        body = self.rfile.read(length)
+        if len(body) != length or not body.startswith(b"\xff\xd8\xff"):
+            self._send_json(400, {"error": "not a JPEG image"})
+            return
+        conn = _league_conn()
+        row = conn.execute("SELECT season_id FROM league_checkins WHERE id = ?", (int(checkin),)).fetchone()
+        if not row:
+            self._send_json(404, {"error": "check-in not found"})
+            return
+        relative = os.path.join(str(row["season_id"]), uuid.uuid4().hex + ".jpg")
+        full = _photo_file(relative)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "wb") as fh:
+            fh.write(body)
+        try:
+            with _lock:
+                old = league.attach_photo(conn, user["id"], int(checkin), relative)
+        except league.LeagueError as error:
+            _delete_photo(relative)
+            self._send_json(error.status, {"error": str(error)})
+            return
+        _delete_photo(old)
+        self._send_json(200, {"ok": True})
+
+    def _league_post(self, path, user, data):
+        """Returns True when the path was a league endpoint."""
+        if not path.startswith("/api/league/"):
+            return False
+        if not _can_create_case(user):
+            self._send_json(403, {"error": "register before joining the league"})
+            return True
+        conn = _league_conn()
+        uid = user["id"]
+
+        def as_id(value):
+            return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
+
+        try:
+            with _lock:
+                if path == "/api/league/join":
+                    self._send_json(200, {"ok": True, "seasonId": league.join(conn, uid)})
+                elif path == "/api/league/leave":
+                    league.leave(conn, uid)
+                    self._send_json(200, {"ok": True})
+                elif path == "/api/league/vote-habits":
+                    league.vote_habits(conn, uid, data.get("habits"))
+                    self._send_json(200, {"ok": True})
+                elif path == "/api/league/checkin":
+                    self._send_json(200, {"ok": True, "checkinId": league.check_in(conn, uid, str(data.get("habit") or ""))})
+                elif path == "/api/league/uncheck":
+                    _delete_photo(league.uncheck(conn, uid, str(data.get("habit") or "")))
+                    self._send_json(200, {"ok": True})
+                elif path == "/api/league/freeze":
+                    self._send_json(200, {"ok": True, "freezesLeft": league.freeze_today(conn, uid)})
+                elif path == "/api/league/cap":
+                    cid = as_id(data.get("checkin_id"))
+                    if not cid:
+                        raise league.LeagueError("invalid check-in")
+                    self._send_json(200, {"ok": True, "capId": league.raise_cap(conn, uid, cid)})
+                elif path == "/api/league/cap-vote":
+                    cap = as_id(data.get("cap_id"))
+                    if not cap:
+                        raise league.LeagueError("invalid cap")
+                    league.vote_cap(conn, uid, cap, data.get("vote"))
+                    self._send_json(200, {"ok": True})
+                elif path == "/api/league/coin-flip":
+                    sid = as_id(data.get("season_id"))
+                    if not sid:
+                        raise league.LeagueError("invalid season")
+                    loser = league.coin_flip(conn, uid, sid, _is_master(uid, user.get("username")))
+                    self._send_json(200, {"ok": True, "loserId": loser})
+                elif path == "/api/league/admin/remove-participant":
+                    if not _is_master(uid, user.get("username")):
+                        self._send_json(403, {"error": "only master admin"})
+                        return True
+                    sid, target = as_id(data.get("season_id")), as_id(data.get("user_id"))
+                    if not sid or not target:
+                        raise league.LeagueError("season_id and user_id required")
+                    league.remove_participant(conn, sid, target)
+                    self._send_json(200, {"ok": True})
+                else:
+                    self._send_json(404, {"error": "not found"})
+        except league.LeagueError as error:
+            self._send_json(error.status, {"error": str(error)})
+        return True
+
     def do_POST(self):
-        parsed_path = self.path.split("?", 1)[0]
+        parsed_path, _, query = self.path.partition("?")
         user = _require_user(self.headers.get("X-Init-Data"))
         if not user:
             self._send_json(401, {"error": "not authorized"})
+            return
+        if parsed_path == "/api/league/photo":
+            if not _can_create_case(user):
+                self._send_json(403, {"error": "register before joining the league"})
+                return
+            self._league_photo_upload(user, query)
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -474,6 +658,9 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Expected a JSON object")
         except (ValueError, UnicodeError):
             self._send_json(400, {"error": "invalid json"})
+            return
+
+        if self._league_post(parsed_path, user, data):
             return
 
         if parsed_path == "/api/register":
