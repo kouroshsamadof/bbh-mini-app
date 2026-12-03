@@ -30,6 +30,7 @@ import config
 import db as database
 import ftext
 import scoring
+import strike_cases
 
 from telegram.request import HTTPXRequest
 
@@ -970,9 +971,20 @@ async def do_action(update: Update, context: ContextTypes.DEFAULT_TYPE, kind: st
     msg = update.effective_message
     if msg is None:
         return
-    if kind != "plus" and not await is_admin(update, context):
-        await msg.reply_text("Only admins can give warnings or strikes.")
+    if kind == "warn" and not await is_admin(update, context):
+        await msg.reply_text("فقط ادمین‌ها می‌توانند اخطار مستقیم ثبت کنند.")
         return
+    user = update.effective_user
+    if kind == "strike":
+        if user is None or user.is_bot:
+            await msg.reply_text("برای ثبت پرونده، با حساب شخصی خود پیام بدهید.")
+            return
+        if not db.get_member(user.id):
+            chat_type = getattr(update.effective_chat, "type", "")
+            if chat_type not in ("group", "supergroup"):
+                await msg.reply_text("ابتدا از پنل ربات در برادری ثبت‌نام کنید.")
+                return
+            db.ensure_stub(user.id, display_name(user), getattr(user, "username", None))
     target, error = resolve_target(msg, context.args or [])
     if error:
         words = db.get_words()
@@ -1004,20 +1016,26 @@ async def do_action(update: Update, context: ContextTypes.DEFAULT_TYPE, kind: st
                 "تا اعلام نتیجه‌ی آن صبر کنید."
             )
             return
-        closes = datetime.now() + timedelta(minutes=STRIKE_VOTE_MINUTES)
-        vid = db.create_strike_vote(
-            chat_id=update.effective_chat.id if update.effective_chat else 0,
-            target_id=target.user_id, target_name=target.name,
-            proposer_id=admin_id, proposer_name=admin_name, reason=reason,
-            closes_at=closes.isoformat(timespec="seconds"),
-        )
+        closes = strike_cases.utc_now() + timedelta(minutes=STRIKE_VOTE_MINUTES)
+        db.ensure_stub(target.user_id, target.name, getattr(target, "username", None))
+        try:
+            vid = db.create_strike_vote(
+                chat_id=update.effective_chat.id if update.effective_chat else 0,
+                target_id=target.user_id, target_name=target.name,
+                proposer_id=admin_id, proposer_name=admin_name, reason=reason,
+                closes_at=closes.isoformat(timespec="seconds"),
+            )
+        except strike_cases.CaseError as error:
+            text = "برای این عضو یک پروندهٔ باز وجود دارد." if error.status == 409 else "نمی‌توانید برای خودتان پرونده ثبت کنید."
+            await msg.reply_text(text)
+            return
         v = db.get_strike_vote(vid)
         sent = await msg.reply_text(
             strike_vote_view(v, 0, 0, 0), reply_markup=strike_vote_keyboard(vid)
         )
         db.set_strike_vote_message(vid, sent.message_id)
         schedule_strike_vote_close(context.application, vid, closes)
-        logger.info("رای‌گیری استرایک #%s برای کاربر %s در چت %s باز شد", vid, target.user_id, chat_id if update.effective_chat else 0)
+        logger.info("رای‌گیری استرایک #%s برای کاربر %s در چت %s باز شد", vid, target.user_id, update.effective_chat.id if update.effective_chat else 0)
         return
 
     stats = record_point(target, admin_id, admin_name, kind, reason,
@@ -1277,7 +1295,12 @@ async def strike_vote_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     if user.id == j["target_id"]:
         await query.answer("شما نمی‌توانید به رأی‌گیری خودتان رأی دهید.", show_alert=True)
         return
-    db.upsert_strike_vote(vid, user.id, display_name(user), action)
+    try:
+        db.upsert_strike_vote(vid, user.id, display_name(user), action)
+    except strike_cases.CaseError:
+        await query.answer("زمان رأی‌گیری تمام شده است.", show_alert=True)
+        await finalize_strike_vote(context, vid)
+        return
     await query.answer("✅ رأی شما ثبت شد.")
     strikes, clears, voters = db.strike_vote_counts(vid)
     j = db.get_strike_vote(vid)
@@ -1292,47 +1315,25 @@ async def strike_vote_callback(update: Update, context: ContextTypes.DEFAULT_TYP
 
 
 async def finalize_strike_vote(context: ContextTypes.DEFAULT_TYPE, vid: int):
-    j = db.get_strike_vote(vid)
-    if not j or j["status"] == "closed":
+    result = db.finalize_strike_case(vid)
+    if not result:
         return
-    closes_at = datetime.fromisoformat(j["closes_at"])
-    if closes_at > datetime.now() + timedelta(seconds=2):
+    j, winner = result["case"], result["winner"]
+    strikes, clears, voters = result["strikes"], result["clears"], result["voters"]
+    # Mini App cases have no Telegram message/chat to edit or punish in.
+    if not j["chat_id"]:
         return
-    strikes, clears, voters = db.strike_vote_counts(vid)
-    if strikes > clears:
-        winner = "strike"
-    elif clears > strikes:
-        winner = "clear"
-    else:
-        winner = "strike"  # مساوی → استرایک ثبت می‌شود
-
-    db.close_strike_vote(vid, winner)
     votes_line = f"🔴 {ftext.fa_digits(strikes)} — 🟢 {ftext.fa_digits(clears)}   (👥 {ftext.fa_digits(voters)} رأی‌دهنده)"
-
     target = Target(j["target_id"], j["target_name"], None, [])
-    admin_name = j["proposer_name"] or "رای‌گیری"
-
-    if winner == "clear":
-        result_lines = [
-            f"🟢 رأی‌گیری استرایک بسته شد: «{j['target_name']}» پاک شد (استرایک حذف شد).",
-            votes_line,
-        ]
-        # حذف یک استرایک از کاربر
-        result = db.remove_strike(target.user_id, reason="رای‌گیری پاک کردن استرایک",
-                                  admin_id=j["proposer_id"], admin_name=admin_name,
-                                  chat_id=j["chat_id"])
-        if result:
-            result_lines.append("")
-            result_lines.append(compact_stats_line(result))
+    if winner == "no_vote":
+        result_lines = [f"رأی‌گیری «{j['target_name']}» بدون رأی بسته شد؛ امتیازها تغییری نکرد."]
+    elif winner == "clear":
+        result_lines = [f"🟢 رأی‌گیری «{j['target_name']}» با بخشش بسته شد.", votes_line,
+                        compact_stats_line(db.summary_for(target.user_id))]
     else:
-        result_lines = [
-            f"🔴 رأی‌گیری استرایک بسته شد: استرایک برای «{j['target_name']}» ثبت شد.",
-            votes_line,
-        ]
-        stats = record_point(target, j["proposer_id"], admin_name, "strike",
-                             j["reason"], j["chat_id"])
-        result_lines.append("")
-        result_lines.append(compact_stats_line(stats))
+        stats = db.summary_for(target.user_id)
+        result_lines = [f"🔴 نتیجهٔ رأی‌گیری: برای «{j['target_name']}» یک استرایک ثبت شد.",
+                        votes_line, compact_stats_line(stats)]
         result_lines.extend(await maybe_punish(context, j["chat_id"], target, stats))
 
     result_text = "\n".join(result_lines)
@@ -1432,15 +1433,22 @@ async def on_start(app):
     if proposals:
         logger.info("%d پیشنهاد آمار نیمه‌کاره بازیابی شد", len(proposals))
 
-    # ripristino strike votes باز
+    # Recover deadlines and discover new Mini App cases without a restart.
     strikes = db.open_strike_votes()
     for s in strikes:
-        closes = datetime.fromisoformat(s["closes_at"])
-        when = max(closes, datetime.now() + timedelta(seconds=2))
+        closes = strike_cases.parse_time(s["closes_at"])
+        when = max(closes, strike_cases.utc_now() + timedelta(seconds=2))
         schedule_strike_vote_close(app, s["id"], when)
     if strikes:
         logger.info("%d رأی‌گیری استرایک نیمه‌کاره بازیابی شد", len(strikes))
+    app.job_queue.run_repeating(sweep_strike_cases, interval=10, first=10, name="strike-case-sweep")
 
+
+
+async def sweep_strike_cases(context):
+    for case in db.open_strike_votes():
+        if strike_cases.parse_time(case["closes_at"]) <= strike_cases.utc_now():
+            await finalize_strike_vote(context, case["id"])
 
 
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE):

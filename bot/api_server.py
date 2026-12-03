@@ -1,4 +1,4 @@
-﻿"""BBH Main Bot — پل API بین Mini App و دیتابیس ربات اصلی BBH
+"""BBH Main Bot — پل API بین Mini App و دیتابیس ربات اصلی BBH
 
 فقط به کاربران داخل ربات (@azizmstrikebot یا @miniazizbot) سرویس می‌دهد.
 هیچ کاربر خارج از دو ربات نمی‌تواند هیچ داده‌ای بخواند (اعتبارسنجی initData).
@@ -31,6 +31,7 @@ load_dotenv()
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import scoring
+import strike_cases
 
 logging.basicConfig(
     format="%(asctime)s — %(levelname)s — %(message)s",
@@ -71,7 +72,7 @@ ORIGIN_ALLOWED = os.environ.get("ORIGIN_ALLOWED", "*")
 HOST = os.environ.get("HOST", os.environ.get("API_HOST", "127.0.0.1"))
 PORT = int(os.environ.get("PORT", os.environ.get("API_PORT", "8787")))
 
-_lock = threading.Lock()
+_lock = threading.RLock()
 _conn = None
 
 
@@ -127,12 +128,21 @@ def _migrate_news_schema(conn):
 
 def _get_conn():
     global _conn
-    if _conn is None:
-        _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
-        _conn.row_factory = sqlite3.Row
-        _conn.execute("PRAGMA busy_timeout=5000")
-        _migrate_news_schema(_conn)
+    with _lock:
+        if _conn is None:
+            _conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+            _conn.row_factory = sqlite3.Row
+            _conn.execute("PRAGMA busy_timeout=5000")
+            _migrate_news_schema(_conn)
     return _conn
+
+
+def _is_member(user_id):
+    return _get_conn().execute("SELECT 1 FROM members WHERE user_id = ?", (user_id,)).fetchone() is not None
+
+
+def _can_create_case(user):
+    return _is_member(user["id"]) or _is_master(user["id"], user.get("username"))
 
 
 # -------------------------------------------------- اعتبارسنجی initData
@@ -273,15 +283,22 @@ def get_all_news(chat_id: int | None = None, limit: int = 50):
     return [dict(r) for r in rows]
 
 
-def get_strike_votes(chat_id: int | None = None):
+def get_strike_votes(chat_id: int | None = None, user_id=None, history=False):
+    # The bot also sweeps due cases. This catches Mini App cases immediately on refresh.
+    with _lock:
+        due = _get_conn().execute("SELECT id, closes_at FROM strike_votes WHERE chat_id = 0 AND status = 'open'").fetchall()
+        for case in due:
+            if strike_cases.parse_time(case["closes_at"]) <= strike_cases.utc_now():
+                strike_cases.finish_case(_get_conn(), case["id"])
+    status = "closed" if history else "open"
     if chat_id is not None:
         rows = _get_conn().execute(
-            "SELECT * FROM strike_votes WHERE chat_id = ? AND status = 'open' ORDER BY id DESC",
-            (chat_id,),
+            "SELECT * FROM strike_votes WHERE chat_id = ? AND status = ? ORDER BY id DESC LIMIT 50",
+            (chat_id, status),
         ).fetchall()
     else:
         rows = _get_conn().execute(
-            "SELECT * FROM strike_votes WHERE status = 'open' ORDER BY id DESC"
+            "SELECT * FROM strike_votes WHERE status = ? ORDER BY id DESC LIMIT 50", (status,)
         ).fetchall()
     result = []
     for r in rows:
@@ -294,6 +311,12 @@ def get_strike_votes(chat_id: int | None = None):
         d["strikes"] = counts.get("strike", 0)
         d["clears"] = counts.get("clear", 0)
         d["voters"] = sum(counts.values())
+        mine = _get_conn().execute(
+            "SELECT vote FROM strike_vote_votes WHERE strike_id = ? AND user_id = ?", (d["id"], user_id)
+        ).fetchone()
+        d["my_vote"] = mine["vote"] if mine else None
+        d["closes_at"] = strike_cases.timestamp(strike_cases.parse_time(d["closes_at"]))
+        d["created_at"] = strike_cases.timestamp(strike_cases.parse_time(d["created_at"]))
         result.append(d)
     return result
 
@@ -395,7 +418,7 @@ class Handler(BaseHTTPRequestHandler):
             m = _get_conn().execute(
                 "SELECT * FROM members WHERE user_id = ?", (user["id"],)
             ).fetchone()
-            self._send_json(200, {"user": user, "member": dict(m) if m else None, "isAdmin": _is_master(user["id"], user.get("username"))})
+            self._send_json(200, {"user": user, "member": dict(m) if m else None, "isAdmin": _is_master(user["id"], user.get("username")), "canCreateCase": _can_create_case(user)})
             return
         if path == "/api/state":
             user = _require_user(self.headers.get("X-Init-Data"))
@@ -421,8 +444,8 @@ class Handler(BaseHTTPRequestHandler):
                 return
             qs = dict(parse_qsl(parsed_path[1])) if len(parsed_path) > 1 else {}
             chat_id = int(qs["chat_id"]) if qs.get("chat_id") else None
-            votes = get_strike_votes(chat_id)
-            self._send_json(200, {"votes": votes})
+            votes = get_strike_votes(chat_id, user["id"])
+            self._send_json(200, {"votes": votes, "history": get_strike_votes(chat_id, user["id"], history=True), "serverTime": strike_cases.timestamp()})
             return
         if path == "/api/stat-ratings":
             user = _require_user(self.headers.get("X-Init-Data"))
@@ -441,10 +464,15 @@ class Handler(BaseHTTPRequestHandler):
         if not user:
             self._send_json(401, {"error": "not authorized"})
             return
-        length = int(self.headers.get("Content-Length", "0"))
         try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= length <= 16384:
+                self._send_json(413, {"error": "request too large"})
+                return
             data = json.loads(self.rfile.read(length) or b"{}")
-        except Exception:
+            if not isinstance(data, dict):
+                raise ValueError("Expected a JSON object")
+        except (ValueError, UnicodeError):
             self._send_json(400, {"error": "invalid json"})
             return
 
@@ -481,97 +509,64 @@ class Handler(BaseHTTPRequestHandler):
 
         if parsed_path == "/api/strike-vote-start":
             target_id = data.get("target_id")
-            target_name = data.get("target_name")
-            reason = data.get("reason")
-            if not target_id or not target_name:
-                self._send_json(400, {"error": "target_id and target_name required"})
+            reason = data.get("reason") or ""
+            if not isinstance(target_id, int) or isinstance(target_id, bool) or target_id <= 0:
+                self._send_json(400, {"error": "invalid target"})
                 return
-            if not _is_master(user["id"], user.get("username")):
-                self._send_json(403, {"error": "only master admin"})
+            if not isinstance(reason, str) or len(reason.strip()) > 500:
+                self._send_json(400, {"error": "reason must be at most 500 characters"})
                 return
-            # Check for existing open vote
-            existing = _get_conn().execute(
-                "SELECT id FROM strike_votes WHERE target_id = ? AND status = 'open'",
-                (target_id,),
-            ).fetchone()
-            if existing:
-                self._send_json(409, {"error": "open vote already exists"})
+            if not _can_create_case(user):
+                self._send_json(403, {"error": "register before creating a case"})
                 return
-            from datetime import timedelta
-            expires = (datetime.now() + timedelta(minutes=5)).isoformat(timespec="seconds")
-            with _lock, _get_conn():
-                cur = _get_conn().execute(
-                    """
-                    INSERT INTO strike_votes(chat_id, target_id, target_name, proposer_id,
-                                             proposer_name, reason, status, created_at, closes_at)
-                    VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?)
-                    """,
-                    (0, target_id, target_name, user["id"], user["first_name"], reason, _now(), expires),
-                )
-                vid = cur.lastrowid
+            get_strike_votes(0, user["id"])
+            try:
+                with _lock:
+                    vid = strike_cases.create_case(
+                        _get_conn(), 0, target_id, user["id"],
+                        (user["first_name"] + " " + user["last_name"]).strip(), reason.strip() or None,
+                    )
+            except strike_cases.CaseError as error:
+                self._send_json(error.status, {"error": str(error), "vid": error.case_id})
+                return
             self._send_json(200, {"ok": True, "vid": vid})
             return
 
         if parsed_path == "/api/strike-vote-vote":
-            vid = data.get("vid")
-            vote = data.get("vote")
-            if not vid or vote not in ("strike", "clear"):
+            vid, vote = data.get("vid"), data.get("vote")
+            if not isinstance(vid, int) or isinstance(vid, bool) or vid <= 0:
                 self._send_json(400, {"error": "invalid vid or vote"})
                 return
-            # Check if vote exists and is open
-            sv = _get_conn().execute(
-                "SELECT * FROM strike_votes WHERE id = ? AND status = 'open'", (vid,)
-            ).fetchone()
-            if not sv:
-                self._send_json(404, {"error": "vote not found or closed"})
+            if not _can_create_case(user):
+                self._send_json(403, {"error": "register before voting"})
                 return
-            if user["id"] == sv["target_id"]:
-                self._send_json(403, {"error": "cannot vote on own vote"})
+            try:
+                with _lock:
+                    strike_cases.cast_vote(_get_conn(), vid, user["id"], user["first_name"], vote)
+            except strike_cases.CaseError as error:
+                self._send_json(error.status, {"error": str(error)})
                 return
-            with _lock, _get_conn():
-                _get_conn().execute(
-                    """
-                    INSERT INTO strike_vote_votes(strike_id, user_id, user_name, vote, created_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    ON CONFLICT(strike_id, user_id) DO UPDATE SET
-                        vote = excluded.vote,
-                        user_name = excluded.user_name,
-                        created_at = excluded.created_at
-                    """,
-                    (vid, user["id"], user["first_name"], vote, _now()),
-                )
             self._send_json(200, {"ok": True})
             return
 
         if parsed_path == "/api/strike-vote-close":
             vid = data.get("vid")
-            if not vid:
+            if not isinstance(vid, int) or isinstance(vid, bool) or vid <= 0:
                 self._send_json(400, {"error": "invalid vid"})
                 return
-            sv = _get_conn().execute(
-                "SELECT * FROM strike_votes WHERE id = ? AND status = 'open'", (vid,)
-            ).fetchone()
-            if not sv:
-                self._send_json(404, {"error": "vote not found or closed"})
-                return
-            if user["id"] != sv["proposer_id"]:
-                self._send_json(403, {"error": "only proposer can close"})
-                return
-            # Count votes
-            vote_rows = _get_conn().execute(
-                "SELECT vote, COUNT(*) AS c FROM strike_vote_votes WHERE strike_id = ? GROUP BY vote",
-                (vid,),
-            ).fetchall()
-            counts = {vr["vote"]: vr["c"] for vr in vote_rows}
-            strikes = counts.get("strike", 0)
-            clears = counts.get("clear", 0)
-            winner = "strike" if strikes >= clears else "clear"
-            with _lock, _get_conn():
-                _get_conn().execute(
-                    "UPDATE strike_votes SET status = 'closed', winner = ? WHERE id = ?",
-                    (winner, vid),
-                )
-            self._send_json(200, {"ok": True, "winner": winner})
+            with _lock:
+                sv = _get_conn().execute("SELECT * FROM strike_votes WHERE id = ?", (vid,)).fetchone()
+                if not sv:
+                    self._send_json(404, {"error": "vote not found or closed"})
+                    return
+                if user["id"] != sv["proposer_id"] and not _is_master(user["id"], user.get("username")):
+                    self._send_json(403, {"error": "only proposer or admin can close"})
+                    return
+                if strike_cases.parse_time(sv["closes_at"]) > strike_cases.utc_now():
+                    self._send_json(409, {"error": "voting is still open"})
+                    return
+                result = strike_cases.finish_case(_get_conn(), vid)
+            self._send_json(200, {"ok": True, "winner": result["winner"] if result else sv["winner"]})
             return
 
         if parsed_path == "/api/unstrike":

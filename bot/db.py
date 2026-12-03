@@ -6,6 +6,7 @@ from datetime import datetime
 
 import config
 import scoring
+import strike_cases
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS members (
@@ -556,18 +557,9 @@ class Database:
     def create_strike_vote(self, chat_id: int, target_id: int, target_name: str,
                            proposer_id: int | None, proposer_name: str | None,
                            reason: str | None, closes_at: str, message_id: int | None = None) -> int:
-        with self._lock, self._conn:
-            cur = self._conn.execute(
-                """
-                INSERT INTO strike_votes(chat_id, target_id, target_name, proposer_id,
-                                         proposer_name, reason, status, message_id,
-                                         created_at, closes_at)
-                VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)
-                """,
-                (chat_id, target_id, target_name, proposer_id, proposer_name,
-                 reason, message_id, _now(), closes_at),
-            )
-        return int(cur.lastrowid)
+        with self._lock:
+            return strike_cases.create_case(self._conn, chat_id, target_id, proposer_id,
+                                            proposer_name, reason, closes_at=closes_at)
 
     def get_strike_vote(self, strike_id: int):
         with self._lock:
@@ -598,18 +590,15 @@ class Database:
 
     def upsert_strike_vote(self, strike_id: int, user_id: int, user_name: str | None,
                            vote: str) -> None:
-        with self._lock, self._conn:
-            self._conn.execute(
-                """
-                INSERT INTO strike_vote_votes(strike_id, user_id, user_name, vote, created_at)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(strike_id, user_id) DO UPDATE SET
-                    vote       = excluded.vote,
-                    user_name  = excluded.user_name,
-                    created_at = excluded.created_at
-                """,
-                (strike_id, user_id, user_name, vote, _now()),
-            )
+        with self._lock:
+            return strike_cases.cast_vote(self._conn, strike_id, user_id, user_name, vote)
+
+    def finalize_strike_case(self, strike_id):
+        with self._lock:
+            result = strike_cases.finish_case(self._conn, strike_id)
+        if result:
+            self._invalidate_agg()
+        return result
 
     def strike_vote_counts(self, strike_id: int) -> tuple[int, int, int]:
         """خروجی: (رأی برای استرایک، رأی برای پاک کردن، مجموع رأی‌دهندگان)"""
