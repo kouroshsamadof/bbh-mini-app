@@ -227,7 +227,7 @@ main{max-width:560px;margin:auto;padding:14px 16px calc(110px + env(safe-area-in
 .stat-line>span:first-child::before{content:"";width:10px;height:10px;border-radius:50%;background:var(--k)}
 .stat-line strong{text-align:end;color:var(--k)}
 .track{position:relative;height:18px;border-radius:999px;background:var(--card-2);overflow:hidden}
-.track span{position:absolute;inset:0 0 6px auto;border-radius:999px;background:var(--k);transform-origin:right;animation:grow 700ms var(--ease-out) both}
+.track span{position:absolute;inset:0 0 0 auto;border-radius:999px;background:var(--k);transform-origin:right;animation:grow 700ms var(--ease-out) both}
 .track i{position:absolute;inset:auto 0 0 auto;height:4px;border-radius:999px;background:color-mix(in srgb,var(--k) 55%,var(--text))}
 @keyframes grow{from{transform:scaleX(0)}}
 

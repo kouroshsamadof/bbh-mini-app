@@ -246,6 +246,8 @@ function enterScreen(dir) {
 function syncBackButton() {
   if (!TG_AUTH) return;
   try { (sheet().open || (history.state?.screen || 'home') !== 'home') ? tg.BackButton.show() : tg.BackButton.hide(); } catch (_) { /* older clients */ }
+  // While a sheet is open, a downward drag is for the sheet, not for minimising the Mini App.
+  try { sheet().open ? tg.disableVerticalSwipes?.() : tg.enableVerticalSwipes?.(); } catch (_) { /* Bot API < 7.7 */ }
 }
 
 addEventListener('popstate', ev => {
@@ -437,23 +439,22 @@ function meView() {
   </div>`;
 }
 
-/* Stats: the bar and number are the members' average rating (what people actually vote on);
-   the admin's value, when set, is the thin line under the bar. No ratings yet shows "—",
+/* Stats: the bar and number are the members' average rating. No ratings yet shows "—",
    not a lone "۰" that reads like a stray dot. */
 const STAT_DEFS = [['iq', 'هوش', 'blue'], ['comedy', 'طنز', 'orange'], ['simp', 'سیمپ', 'pink'], ['retardness', 'ریتاردنس', 'teal']];
 function statBars(m) {
-  const admin = m.stats || {}, live = state.ratings.averages?.[m.id] || {}, own = m.id === ME_ID;
+  const live = state.ratings.averages?.[m.id] || {}, own = m.id === ME_ID;
   const rows = STAT_DEFS.map(([k, label, tone]) => {
     const count = Number(live[k]?.count) || 0;
     const avg = Number(live[k]?.avg ?? m.ratingAvg?.[k]) || 0;
-    const has = count > 0 || avg > 0, adm = Math.min(100, Number(admin[k]) || 0);
-    return { k, label, tone, count, avg: Math.min(100, avg), has, adm };
+    const has = count > 0 || avg > 0;
+    return { k, label, tone, count, avg: Math.min(100, avg), has };
   });
-  const raters = Math.max(0, ...rows.map(r => r.count)), anyAdmin = rows.some(r => r.adm > 0), any = rows.some(r => r.has);
+  const raters = Math.max(0, ...rows.map(r => r.count)), any = rows.some(r => r.has);
   const note = any
-    ? `میانگین نظر ${raters ? toFa(raters) + ' نفر از ' : ''}اعضا${anyAdmin ? '؛ خط باریک زیر نوار: نظر ادمین' : ''}.`
+    ? `میانگین نظر ${raters ? toFa(raters) + ' نفر از ' : ''}اعضا.`
     : own ? 'هنوز کسی به تو نمره نداده. بقیه از رتبه‌بندی، روی اسمت می‌زنند و نظر می‌دهند.' : 'هنوز کسی نمره نداده؛ اولین نفر باش.';
-  return `<div class="surface stat-group">${rows.map(r => `<div class="stat-line k-${r.tone} ${r.has ? '' : 'is-empty'}"><span>${r.label}</span><div class="track" role="img" aria-label="${r.label}: ${r.has ? toFa(Math.round(r.avg)) + ' از ۱۰۰' : 'بدون نظر'}${r.adm ? `، ادمین ${toFa(r.adm)}` : ''}"><span style="width:${r.avg}%"></span>${r.adm ? `<i style="width:${r.adm}%"></i>` : ''}</div><strong>${r.has ? toFa(Math.round(r.avg)) : '—'}</strong></div>`).join('')}
+  return `<div class="surface stat-group">${rows.map(r => `<div class="stat-line k-${r.tone} ${r.has ? '' : 'is-empty'}"><span>${r.label}</span><div class="track" role="img" aria-label="${r.label}: ${r.has ? toFa(Math.round(r.avg)) + ' از ۱۰۰' : 'بدون نظر'}"><span style="width:${r.avg}%"></span></div><strong>${r.has ? toFa(Math.round(r.avg)) : '—'}</strong></div>`).join('')}
     <p class="form-help">${note}</p></div>`;
 }
 
@@ -1004,7 +1005,7 @@ function setupShell() {
     requestAnimationFrame(() => { header.classList.toggle('scrolled', window.scrollY > 4); ticking = false; });
   }, { passive: true });
 
-  setupPullToRefresh();
+  if (!TG_AUTH) setupPullToRefresh();   // inside Telegram, swiping down belongs to Telegram
   setupSheetDrag();
 }
 
