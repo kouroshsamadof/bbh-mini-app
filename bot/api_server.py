@@ -11,6 +11,11 @@ Endpoints:
   GET  /api/me           → اطلاعات کاربر فعلی
   GET  /api/news         → خبر روز فعال
   GET  /api/strike-votes → رأی‌گیری‌های استرایک فعال
+  POST /api/auth/start   → ورود نسخه‌ی خانه (بیرون از تلگرام): کد + لینک ربات
+  POST /api/auth/poll    → پس از تأیید در ربات، توکن نشست می‌دهد
+  POST /api/auth/logout  → خروج و باطل کردن توکن
+
+احراز: هدر X-Init-Data (داخل تلگرام) یا Authorization: Bearer <token> (اپ روی صفحه‌ی خانه).
 """
 import hashlib
 import hmac
@@ -36,6 +41,7 @@ import reactions
 import scoring
 import strike_cases
 import uuid
+import web_auth
 
 logging.basicConfig(
     format="%(asctime)s — %(levelname)s — %(message)s",
@@ -170,6 +176,7 @@ def _get_conn():
             _conn.row_factory = sqlite3.Row
             _conn.execute("PRAGMA busy_timeout=5000")
             _migrate_news_schema(_conn)
+            web_auth.ensure_schema(_conn)
     return _conn
 
 
@@ -245,6 +252,22 @@ def _require_user(init_data: str):
         "last_name": u.get("last_name") or "",
         "username": (u.get("username") or "").lower() or None,
     }
+
+
+def _bearer(headers):
+    raw = (headers.get("Authorization") or "").strip()
+    return raw[7:].strip() if raw[:7].lower() == "bearer " else ""
+
+
+def _request_user(headers):
+    """Telegram initData inside Telegram, otherwise a home-screen app session token."""
+    if headers.get("X-Init-Data"):
+        return _require_user(headers.get("X-Init-Data"))
+    token = _bearer(headers)
+    if not token:
+        return None
+    with _lock:
+        return web_auth.session_user(_get_conn(), token)
 
 
 # -------------------------------------------------- کوئری‌های دیتابیس
@@ -433,7 +456,7 @@ def _cors_headers():
     return [
         ("Access-Control-Allow-Origin", ORIGIN_ALLOWED),
         ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
-        ("Access-Control-Allow-Headers", "Content-Type, X-Init-Data"),
+        ("Access-Control-Allow-Headers", "Content-Type, X-Init-Data, Authorization"),
         ("Access-Control-Max-Age", "3600"),
         ("Vary", "Origin"),
     ]
@@ -467,7 +490,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True, "service": "bbh-mini-api", "time": _now()})
             return
         if path == "/api/me":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -477,14 +500,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"user": user, "member": dict(m) if m else None, "isAdmin": _is_master(user["id"], user.get("username")), "canCreateCase": _can_create_case(user)})
             return
         if path == "/api/state":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
             self._send_json(200, {"members": build_state(), "serverTime": _now()})
             return
         if path == "/api/news":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -499,7 +522,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"news": news, "reactionKeys": reactions.REACTIONS})
             return
         if path == "/api/strike-votes":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -509,7 +532,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"votes": votes, "history": get_strike_votes(chat_id, user["id"], history=True), "serverTime": strike_cases.timestamp()})
             return
         if path == "/api/stat-ratings":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -518,7 +541,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"averages": avgs, "myRatings": my_ratings})
             return
         if path == "/api/league":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -532,7 +555,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, state)
             return
         if path == "/api/plus-feed":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -541,7 +564,7 @@ class Handler(BaseHTTPRequestHandler):
                                   "dailyLimit": kudos.DAILY_LIMIT, "sameTargetDays": kudos.SAME_TARGET_DAYS})
             return
         if path.startswith("/api/league/photo/"):
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -671,9 +694,49 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(error.status, {"error": str(error)})
         return True
 
+    def _auth_post(self, path):
+        """Home-screen app sign-in routes; they run before the normal auth check."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= length <= 1024:
+                self._send_json(413, {"error": "request too large"})
+                return
+            data = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(data, dict):
+                raise ValueError("Expected a JSON object")
+        except (ValueError, UnicodeError):
+            self._send_json(400, {"error": "invalid json"})
+            return
+        conn = _get_conn()
+        if path == "/api/auth/start":
+            with _lock:
+                code, secret = web_auth.start(conn)
+            self._send_json(200, {"ok": True, "code": code, "secret": secret,
+                                  "startParam": web_auth.CODE_PREFIX + code,
+                                  "expiresIn": web_auth.LOGIN_MINUTES * 60})
+        elif path == "/api/auth/poll":
+            try:
+                with _lock:
+                    status, result = web_auth.poll(conn, data.get("code"), data.get("secret"))
+            except web_auth.AuthError as error:
+                self._send_json(error.status, {"error": str(error)})
+                return
+            self._send_json(200, {"ok": True, "status": status, **(result or {})})
+        elif path == "/api/auth/logout":
+            token = _bearer(self.headers)
+            if token:
+                with _lock:
+                    web_auth.logout(conn, token)
+            self._send_json(200, {"ok": True})
+        else:
+            self._send_json(404, {"error": "not found"})
+
     def do_POST(self):
         parsed_path, _, query = self.path.partition("?")
-        user = _require_user(self.headers.get("X-Init-Data"))
+        if parsed_path.startswith("/api/auth/"):
+            self._auth_post(parsed_path)
+            return
+        user = _request_user(self.headers)
         if not user:
             self._send_json(401, {"error": "not authorized"})
             return

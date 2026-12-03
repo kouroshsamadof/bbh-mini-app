@@ -1,14 +1,24 @@
 /* عزیزم — Mini App (bubbly redesign). Talks to the real bot API (js/config.js).
-   league.js loads after this file and uses: MEMBERS, ME_ID, IN_TELEGRAM, tg, API_BASE,
+   league.js loads after this file and uses: MEMBERS, ME_ID, SIGNED_IN, authHeaders, tg, API_BASE,
    isAdmin, showToast, haptic, escapeHtml, toFa, avatarHtml, showScreen. */
 'use strict';
 
 /* ---------------------------------------------------------- basics */
 const tg = window.Telegram?.WebApp || null;
 const API_BASE = (window.BBH_API_BASE || '').replace(/\/+$/, '');
-const tgUser = tg?.initDataUnsafe?.user || null;
-const IN_TELEGRAM = !!(tg && tg.initData && API_BASE);
-const ME_ID = IN_TELEGRAM ? (tgUser?.id || null) : null;
+/* Two ways in: Telegram's initData inside the bot, or a session token from signing in with
+   the bot on the home-screen app (see loginSheet and bot/web_auth.py). */
+const TG_AUTH = !!(tg && tg.initData);
+const BOT_NAME = String(window.BBH_BOT_USERNAME || 'azizmstrikebot').replace(/^@/, '');
+const SESSION_KEY = 'azizam-session', PENDING_KEY = 'azizam-pending-login';
+const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const readStore = key => { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) { return null; } };
+const writeStore = (key, value) => { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* private mode */ } };
+const appSession = TG_AUTH ? null : (s => (s && typeof s.token === 'string' && s.user?.id ? s : null))(readStore(SESSION_KEY));
+const tgUser = TG_AUTH ? (tg.initDataUnsafe?.user || null) : (appSession?.user || null);
+const SIGNED_IN = !!(API_BASE && (TG_AUTH || appSession));
+const ME_ID = SIGNED_IN ? (tgUser?.id || null) : null;
+const authHeaders = () => TG_AUTH ? { 'X-Init-Data': tg.initData } : appSession ? { Authorization: 'Bearer ' + appSession.token } : {};
 const MEMBERS = [];
 let isAdmin = false;
 let canCreateCase = false;
@@ -84,11 +94,11 @@ function burst(el, colors) {
 
 /* ---------------------------------------------------------- API */
 async function api(path, opts = {}) {
-  if (!IN_TELEGRAM) return { status: 0, body: null };
+  if (!SIGNED_IN) return { status: 0, body: null };
   try {
     const res = await fetch(API_BASE + path, {
       ...opts,
-      headers: { 'X-Init-Data': tg.initData, ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) },
+      headers: { ...authHeaders(), ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) },
     });
     let body = null;
     if ((res.headers.get('Content-Type') || '').startsWith('application/json')) body = await res.json();
@@ -101,6 +111,7 @@ async function api(path, opts = {}) {
 const post = (path, payload) => api(path, { method: 'POST', body: JSON.stringify(payload || {}) });
 
 function markExpired() {
+  if (appSession) writeStore(SESSION_KEY, null);   // revoked or expired: sign in again
   state.mode = 'expired';
   renderStatus();
 }
@@ -124,7 +135,7 @@ const errText = (body, status) => ERRORS[body?.error] || (status === 0 ? 'اتص
 
 /* ---------------------------------------------------------- loading */
 async function loadAll() {
-  if (!IN_TELEGRAM) return loadSnapshot();
+  if (!SIGNED_IN) return loadSnapshot();
   const [me, st, sv, nw, rt, pf] = await Promise.all([
     api('/api/me'), api('/api/state'), api('/api/strike-votes'), api('/api/news'), api('/api/stat-ratings'), api('/api/plus-feed'),
   ]);
@@ -166,12 +177,13 @@ async function refresh() {
 function renderStatus() {
   const bar = $('#statusBar');
   const text = {
-    snapshot: 'خارج از تلگرام فقط نمایش است. پنل را از داخل ربات باز کن.',
+    snapshot: 'برای دیدن اطلاعات زنده و رأی دادن، با تلگرام وارد شو.',
     offline: 'اتصال به سرور ربات برقرار نشد — اطلاعات ممکن است قدیمی باشد.',
-    expired: 'نشست تلگرام منقضی شده — پنل را ببند و دوباره از ربات باز کن.',
+    expired: TG_AUTH ? 'نشست تلگرام منقضی شده — پنل را ببند و دوباره از ربات باز کن.' : 'ورودت منقضی شده — دوباره با تلگرام وارد شو.',
   }[state.mode];
+  const canLogin = !TG_AUTH && (state.mode === 'snapshot' || state.mode === 'expired');
   bar.hidden = !text;
-  if (text) bar.innerHTML = `${i(state.mode === 'offline' ? 'wifi-off' : 'circle-alert')}<span>${text}</span>${state.mode === 'offline' ? `<button class="link-btn" data-action="retry">${i('refresh-cw')}دوباره</button>` : ''}`;
+  if (text) bar.innerHTML = `${i(state.mode === 'offline' ? 'wifi-off' : 'circle-alert')}<span>${text}</span>${state.mode === 'offline' ? `<button class="link-btn" data-action="retry">${i('refresh-cw')}دوباره</button>` : ''}${canLogin ? `<button class="link-btn" data-action="login">${i('send')}ورود</button>` : ''}`;
 }
 
 /* ---------------------------------------------------------- navigation */
@@ -240,7 +252,8 @@ function homeView() {
   return `<section class="me-card ${pend.length ? 'is-pending' : ''}">
       <div class="me-top">${avatarHtml(me?.name || tgUser?.first_name, me?.id || ME_ID, 64, 'lg')}<div class="me-hello"><p class="greeting">${me ? `سلام ${e(me.name)}` : tgUser ? `سلام ${e(tgUser.first_name)}` : 'سلام!'}</p><h1>${title}</h1></div></div>
       ${me ? `<button class="me-stats" data-go="me" aria-label="امتیازهای من"><span><b>${signed(s.final)}</b><small>امتیاز</small></span><span><b>${toFa(rankOf(me.id))}</b><small>رتبه</small></span><span><b>${toFa(s.strikesLeft)}</b><small>استرایک</small></span></button>`
-        : state.mode === 'live' ? `<button class="btn on-card wide" data-action="register">${i('plus')}عضویت در برادری</button>` : ''}
+        : state.mode === 'live' ? `<button class="btn on-card wide" data-action="register">${i('plus')}عضویت در برادری</button>`
+        : !TG_AUTH && state.mode !== 'loading' && state.mode !== 'offline' ? `<button class="btn on-card wide" data-action="login">${i('send')}ورود با تلگرام</button>` : ''}
     </section>
     <nav class="quick" aria-label="کارهای سریع">
       <button class="qa red" data-action="new-case"><span>${i('scale')}</span>پرونده</button>
@@ -291,7 +304,8 @@ function historyCard(c) {
 function meView() {
   const me = state.me;
   if (!me) {
-    return `${heading('من')}${empty('user-round', state.mode === 'live' ? 'هنوز عضو برادری نیستی' : 'پنل را از داخل تلگرام باز کن', state.mode === 'live' ? 'با عضویت می‌توانی رأی بدهی، پرونده ثبت کنی و در لیگ باشی.' : 'پروفایل فقط داخل تلگرام دیده می‌شود.', state.mode === 'live' ? `<button class="btn primary" data-action="register">عضویت در برادری</button>` : '')}${settingsList()}`;
+    const live = state.mode === 'live', login = !live && !TG_AUTH;
+    return `${heading('من')}${empty('user-round', live ? 'هنوز عضو برادری نیستی' : login ? 'با تلگرام وارد شو' : 'پنل را از داخل تلگرام باز کن', live ? 'با عضویت می‌توانی رأی بدهی، پرونده ثبت کنی و در لیگ باشی.' : login ? 'یک بار در ربات تأیید کن؛ این گوشی وارد می‌ماند.' : 'پروفایل فقط داخل تلگرام دیده می‌شود.', live ? `<button class="btn primary" data-action="register">عضویت در برادری</button>` : login ? `<button class="btn primary" data-action="login">${i('send')}ورود با تلگرام</button>` : '')}${settingsList()}`;
   }
   const s = summarize(me), rank = rankOf(me.id);
   const toNext = s.strikesLeft ? 5 - (s.plus % 5) : 0;
@@ -323,6 +337,8 @@ function settingsList() {
     <button class="settings-row" data-action="history">${i('clock-3')}<span>تاریخچه‌ی پرونده‌ها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="rules">${i('shield-check')}<span>قانون دادگاه و امتیازها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="theme">${i(theme() === 'dark' ? 'sun' : 'moon')}<span>${theme() === 'dark' ? 'حالت روشن' : 'حالت تیره'}</span>${i('chevron-left')}</button>
+    ${STANDALONE ? '' : `<button class="settings-row" data-action="install">${i('arrow-down-to-line')}<span>نصب روی صفحه‌ی گوشی</span>${i('chevron-left')}</button>`}
+    ${appSession ? `<button class="settings-row" data-action="logout">${i('log-out')}<span>خروج از حساب در این گوشی</span>${i('chevron-left')}</button>` : ''}
   </section>`;
 }
 
@@ -374,7 +390,12 @@ function closeSheet() {
 }
 
 function requireMember(fn) {
-  if (state.mode !== 'live') { showToast(state.mode === 'expired' ? 'پنل را دوباره از ربات باز کن.' : 'این کار فقط داخل تلگرام شدنی است.', 'warn'); return; }
+  if (state.mode !== 'live') {
+    if (state.mode === 'offline') showToast('اتصال برقرار نشد — دوباره تلاش کن.', 'warn');
+    else if (!TG_AUTH) loginSheet();
+    else showToast(state.mode === 'expired' ? 'پنل را دوباره از ربات باز کن.' : 'این کار فقط داخل تلگرام شدنی است.', 'warn');
+    return;
+  }
   if (!state.me) { registerSheet(fn); return; }
   fn();
 }
@@ -385,6 +406,99 @@ function registerSheet(next) {
   openSheet('عضویت در برادری', 'همین نام در جمع دیده می‌شود.', `<form id="registerForm">
     <div class="field"><label for="regName">نام تو</label><input id="regName" name="name" type="text" minlength="2" maxlength="60" value="${e([tgUser?.first_name, tgUser?.last_name].filter(Boolean).join(' '))}" required></div>
     <button class="btn primary wide" type="submit">عضویت</button></form>`);
+}
+
+/* ---------------------------------------------------------- sign in & install (home-screen app) */
+/* Outside Telegram: get a code from the API, confirm it in the bot, then poll for a session.
+   The pending code is kept in localStorage because iOS may reload the app while the user is
+   in Telegram; init() resumes it. */
+let loginTimer = null, loginBusy = false;
+const loginLink = code => `https://t.me/${BOT_NAME}?start=login_${code}`;
+async function loginSheet() {
+  if (TG_AUTH) return;
+  if (!API_BASE) { showToast('آدرس سرور تنظیم نشده.', 'bad'); return; }
+  let pend = readStore(PENDING_KEY);
+  if (!pend?.code || !(pend.expires > Date.now())) {
+    renderLogin(null, 'در حال آماده‌سازی…');
+    const res = await fetch(API_BASE + '/api/auth/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      .then(r => (r.ok ? r.json() : null)).catch(() => null);
+    if (!res?.code) { renderLogin(null, 'اتصال به سرور برقرار نشد.', true); return; }
+    pend = { code: res.code, secret: res.secret, expires: Date.now() + (res.expiresIn || 300) * 1000 };
+    writeStore(PENDING_KEY, pend);
+  }
+  renderLogin(pend, 'منتظر تأیید در تلگرام…');
+  pollLogin();
+}
+function renderLogin(pend, status, failed) {
+  openSheet('ورود با تلگرام', 'یک بار تأیید کن؛ این گوشی وارد می‌ماند.', `
+    <ol class="login-steps"><li>دکمه‌ی زیر را بزن تا ربات عزیزم در تلگرام باز شود.</li><li>در ربات <b>Start</b> و بعد «آره، خودم بودم» را بزن.</li><li>برگرد همین‌جا؛ خودت وارد می‌شوی.</li></ol>
+    ${pend ? `<a class="btn primary wide" href="${loginLink(pend.code)}" target="_blank" rel="noopener">${i('send')}باز کردن تلگرام</a>
+      <p class="sheet-foot">باز نشد؟ <a href="tg://resolve?domain=${BOT_NAME}&amp;start=login_${pend.code}">این لینک</a> را امتحان کن.</p>` : ''}
+    <p class="login-status ${failed ? 'bad' : ''}" id="loginStatus" role="status" aria-live="polite">${status}</p>
+    ${failed ? `<button class="btn soft wide" data-action="login-restart">${i('refresh-cw')}دوباره</button>` : ''}`);
+}
+function loginFailed(text) {
+  clearTimeout(loginTimer);
+  writeStore(PENDING_KEY, null);
+  if (sheet().open) renderLogin(null, text + ' دوباره امتحان کن.', true);
+}
+async function pollLogin() {
+  clearTimeout(loginTimer);
+  const pend = readStore(PENDING_KEY);
+  if (!pend || loginBusy) return;
+  if (!(pend.expires > Date.now())) { loginFailed('مهلت ورود تمام شد.'); return; }
+  if (document.visibilityState === 'visible') {
+    loginBusy = true;
+    const res = await fetch(API_BASE + '/api/auth/poll', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: pend.code, secret: pend.secret }) }).catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    loginBusy = false;
+    if (res?.ok && body?.status === 'approved' && body.token) {
+      writeStore(SESSION_KEY, { token: body.token, user: body.user });
+      writeStore(PENDING_KEY, null);
+      const st = $('#loginStatus');
+      if (st) st.textContent = 'وارد شدی!';
+      location.reload();
+      return;
+    }
+    if (res && [403, 404, 410].includes(res.status)) { loginFailed(res.status === 403 ? 'ورود در ربات رد شد.' : 'مهلت ورود تمام شد.'); return; }
+  }
+  loginTimer = setTimeout(pollLogin, 2000);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !appSession && readStore(PENDING_KEY)) pollLogin(); });
+
+let installEvent = null;
+addEventListener('beforeinstallprompt', ev => { ev.preventDefault(); installEvent = ev; });
+addEventListener('appinstalled', () => { installEvent = null; });
+const IOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const appUrl = () => location.origin + location.pathname.replace(/index\.html$/, '');
+function installSheet() {
+  if (TG_AUTH) {
+    openSheet('نصب روی صفحه‌ی گوشی', 'BBH Brotherhood بدون باز کردن تلگرام هم باز می‌شود.', `
+      <p class="form-help">از داخل تلگرام نمی‌شود نصبش کرد. صفحه را در ${IOS ? 'Safari' : 'مرورگر'} باز کن و از آن‌جا نصبش کن.</p>
+      <button class="btn primary wide" data-action="open-browser">${i('arrow-up-right')}باز کردن در مرورگر</button>
+      <p class="sheet-foot"><bdi dir="ltr">${e(appUrl())}</bdi></p>`);
+    return;
+  }
+  const steps = IOS
+    ? [`در Safari دکمه‌ی اشتراک‌گذاری ${i('share')} را بزن.`, `«Add to Home Screen» ${i('square-plus')} را انتخاب کن.`, '«Add» را بزن. حالا BBH Brotherhood روی صفحه‌ی گوشی است.']
+    : [`منوی مرورگر ${i('ellipsis-vertical')} را باز کن.`, '«Install app» یا «Add to Home screen» را بزن.', 'تأیید کن. حالا BBH Brotherhood روی صفحه‌ی گوشی است.'];
+  openSheet('نصب روی صفحه‌ی گوشی', 'مثل یک اپ واقعی، با یک لمس.', `
+    ${installEvent ? `<button class="btn primary wide" data-action="install-now">${i('arrow-down-to-line')}نصب BBH Brotherhood</button><p class="sheet-foot">یا دستی:</p>` : ''}
+    <ol class="login-steps">${steps.map(t => `<li>${t}</li>`).join('')}</ol>
+    ${IOS ? '<p class="sheet-foot">در iPhone نصب فقط از Safari شدنی است.</p>' : ''}
+    ${SIGNED_IN ? '' : '<p class="form-help">بعد از نصب، اپ را باز کن و یک بار با تلگرام وارد شو.</p>'}`);
+}
+async function promptInstall() {
+  if (!installEvent) return;
+  installEvent.prompt();
+  const choice = await installEvent.userChoice.catch(() => null);
+  installEvent = null;
+  if (choice?.outcome === 'accepted') { closeSheet(); showToast('BBH Brotherhood نصب شد.'); }
+}
+function registerWorker() {
+  // Offline shell for the installed app. Not inside Telegram, where the Mini App stays as it was.
+  if (TG_AUTH || !('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.register('sw.js').catch(() => { /* offline support is optional */ });
 }
 
 function newCaseSheet() {
@@ -457,7 +571,7 @@ function menuSheet() {
   const row = (attr, icon, title, tone) => `<button class="menu-row" ${attr}><span class="menu-ic ${tone}">${i(icon)}</span><span class="menu-text">${title}</span>${i('chevron-left')}</button>`;
   openSheet('منو', '', `${state.me ? `<button class="menu-person" data-go="me">${avatarHtml(state.me.name, state.me.id, 46)}<span><strong>${e(state.me.name)}</strong><small>پروفایل و امتیازها</small></span>${i('chevron-left')}</button>` : ''}
     <div class="menu-list">${row('data-action="new-case"', 'scale', 'پرونده‌ی جدید', 'red')}${row('data-action="give-plus"', 'sparkles', 'امتیاز مثبت', 'green')}${row('data-action="write-news"', 'newspaper', 'نوشتن خبر', 'blue')}
-    <hr>${row('data-go="rankings"', 'trophy', 'رتبه‌بندی', 'yellow')}${row('data-go="news"', 'newspaper', 'خبرها', 'blue')}${row('data-action="history"', 'clock-3', 'تاریخچه‌ی پرونده‌ها', 'orange')}${row('data-action="rules"', 'shield-check', 'قانون‌ها', 'teal')}${row('data-action="theme"', theme() === 'dark' ? 'sun' : 'moon', theme() === 'dark' ? 'حالت روشن' : 'حالت تیره', 'pink')}</div>`);
+    <hr>${row('data-go="rankings"', 'trophy', 'رتبه‌بندی', 'yellow')}${row('data-go="news"', 'newspaper', 'خبرها', 'blue')}${row('data-action="history"', 'clock-3', 'تاریخچه‌ی پرونده‌ها', 'orange')}${row('data-action="rules"', 'shield-check', 'قانون‌ها', 'teal')}${row('data-action="theme"', theme() === 'dark' ? 'sun' : 'moon', theme() === 'dark' ? 'حالت روشن' : 'حالت تیره', 'pink')}${STANDALONE ? '' : row('data-action="install"', 'arrow-down-to-line', 'نصب روی صفحه‌ی گوشی', 'green')}</div>`);
 }
 
 function confirmSheet(title, text, action, id, label) {
@@ -518,6 +632,13 @@ document.addEventListener('click', async ev => {
   if (a === 'menu') menuSheet();
   if (a === 'retry') refresh();
   if (a === 'register') registerSheet();
+  if (a === 'login') loginSheet();
+  if (a === 'login-restart') { writeStore(PENDING_KEY, null); loginSheet(); }
+  if (a === 'install') installSheet();
+  if (a === 'install-now') promptInstall();
+  if (a === 'open-browser') { try { tg.openLink(appUrl()); } catch (_) { location.href = appUrl(); } }
+  if (a === 'logout') confirmSheet('خروج از حساب', 'از حساب تلگرامت در این گوشی خارج شوی؟ برای ورود دوباره باید در ربات تأیید کنی.', 'confirm-logout', '', 'خروج');
+  if (a === 'confirm-logout') { await fetch(API_BASE + '/api/auth/logout', { method: 'POST', headers: authHeaders() }).catch(() => null); writeStore(SESSION_KEY, null); location.reload(); }
   if (a === 'new-case') newCaseSheet();
   if (a === 'give-plus') plusSheet(Number(el.dataset.id) || null);
   if (a === 'write-news') newsSheet();
@@ -637,10 +758,12 @@ sheet().addEventListener('click', ev => {
 async function init() {
   try { tg?.ready?.(); tg?.expand?.(); } catch (_) { /* ok */ }
   applyTheme();
-  $('#brandIcon').innerHTML = i('gavel');
+  $('#brandIcon').innerHTML = i('can-bomb');
   $('#menuChevron').innerHTML = i('chevron-down');
   $$('[data-icon]').forEach(el => { el.innerHTML = i(el.dataset.icon); });
   render();
+  registerWorker();
+  if (!TG_AUTH && !appSession && readStore(PENDING_KEY)) loginSheet();   // came back from Telegram
   await loadAll();
   render();
   setInterval(() => { if (document.visibilityState === 'visible' && state.mode === 'live' && !sheet().open) refresh(); }, 60000);

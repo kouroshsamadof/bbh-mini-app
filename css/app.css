@@ -35,7 +35,7 @@ bdi{unicode-bidi:isolate}
 .app-header{position:sticky;top:0;z-index:20;background:var(--bg);border-bottom:2px solid var(--line)}
 .header-inner{max-width:560px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:calc(10px + env(safe-area-inset-top)) 16px 10px}
 .brand{display:flex;align-items:center;gap:10px;font-weight:900;font-size:1.25rem}
-.brand-symbol{display:grid;place-items:center;width:42px;height:42px;border-radius:14px;background:var(--green);color:#fff;box-shadow:0 4px 0 var(--green-d);transform:rotate(-6deg)}
+.brand-symbol{display:grid;place-items:center;width:42px;height:42px;border-radius:14px;background:#000;color:#fff;box-shadow:0 4px 0 color-mix(in srgb,var(--text) 35%,transparent);transform:rotate(-6deg)}
 .brand-symbol svg{width:22px;height:22px;stroke-width:2.6}
 .menu-toggle{display:inline-flex;align-items:center;gap:6px;min-height:42px;padding:0 14px;border-radius:14px;border:2px solid var(--line);background:var(--card);box-shadow:0 4px 0 var(--line);font-weight:900;font-size:.875rem;transition:transform 110ms var(--ease-out),box-shadow 110ms var(--ease-out)}
 .menu-toggle:active{transform:translateY(4px);box-shadow:0 0 0 var(--line)}
@@ -388,3 +388,11 @@ input[type=range]{width:100%;accent-color:var(--blue)}
 .react.wobble{animation:wobble 600ms ease-in-out}
 @keyframes wobble{15%{transform:rotate(-12deg) scale(1.15)}30%{transform:rotate(10deg)}45%{transform:rotate(-8deg)}60%{transform:rotate(6deg)}75%{transform:rotate(-3deg)}}
 .peek-reacts{display:flex;gap:10px;font-style:normal;font-weight:900;font-size:.75rem;color:var(--muted);margin-top:4px}
+
+/* sign in & install (home-screen app) */
+a.btn{text-decoration:none}
+.login-steps{display:grid;gap:10px;margin:2px 0 18px;padding:0 1.3em 0 0;font-weight:700;line-height:1.7}
+.login-steps svg{width:18px;height:18px;vertical-align:-4px;color:var(--blue)}
+.login-status{margin:14px 0 0;text-align:center;color:var(--muted);font-weight:800;font-size:.875rem}
+.login-status.bad{color:var(--red);margin-bottom:12px}
+.status-bar .link-btn{flex:none}
