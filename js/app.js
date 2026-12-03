@@ -19,7 +19,7 @@ const i = name => (window.AZ_ICONS || {})[name] || '';
 const toFa = v => String(v).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
 const escapeHtml = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const e = escapeHtml;
-const signed = v => (v > 0 ? '+' : v < 0 ? '−' : '') + toFa(Math.abs(v));
+const signed = v => '\u2066' + (v > 0 ? '+' : v < 0 ? '−' : '') + toFa(Math.abs(v)) + '\u2069';
 const fmtDate = iso => { try { return new Date(iso).toLocaleDateString('fa-IR', { day: 'numeric', month: 'long' }); } catch (_) { return ''; } };
 const fmtDateTime = iso => { try { return new Date(iso).toLocaleString('fa-IR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } };
 const haptic = kind => { try { tg?.HapticFeedback?.impactOccurred?.(kind || 'light'); } catch (_) { /* ok */ } };
