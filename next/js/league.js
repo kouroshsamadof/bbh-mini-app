@@ -17,7 +17,7 @@ const league = {
 };
 
 const lgEsc = s => escapeHtml(s == null ? '' : s);
-const lgSigned = v => (v > 0 ? '+' : v < 0 ? '−' : '') + toFa(Math.abs(v));
+const lgSigned = v => '\u2066' + (v > 0 ? '+' : v < 0 ? '−' : '') + toFa(Math.abs(v)) + '\u2069';
 const lgName = id => {
   const m = (MEMBERS || []).find(x => x.id === id);
   return m ? m.name : 'عضو پیشین';
