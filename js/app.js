@@ -190,7 +190,7 @@ function render() {
   const navName = { rankings: 'home', news: 'home' }[state.screen] || state.screen;
   $$('.nav-btn').forEach(b => b.toggleAttribute('aria-current', b.dataset.screen === navName));
   $('#caseBadge').hidden = !pendingCases().length;
-  document.title = `${TITLES[state.screen]} · عزیزم`;
+  document.title = `${TITLES[state.screen]}، عزیزم`;
   if (state.screen === 'home') window.renderHomeLeague?.();
   if (state.screen === 'league') window.renderLeague?.();
   startCountdowns();
@@ -256,7 +256,7 @@ function homeView() {
       ${top.length ? `<section><div class="section-heading"><h2>بالای جدول</h2><button class="link-btn" data-go="rankings">رتبه‌بندی ${i('chevron-left')}</button></div>
         <div class="top3">${top.map((m, k) => `<button class="top3-card t${k + 1}" data-action="member" data-id="${m.id}">${k === 0 ? `<span class="top3-crown">${i('crown')}</span>` : ''}${avatarHtml(m.name, m.id, 58, 'lg')}<i class="medal m${k + 1}">${toFa(k + 1)}</i><strong>${e(m.name)}</strong><span class="points">${signed(m.final)}</span></button>`).join('')}</div></section>` : ''}
       <section><div class="section-heading"><h2>خبر تازه</h2><button class="link-btn" data-go="news">همه ${i('chevron-left')}</button></div>
-        ${news ? `<button class="news-peek" data-go="news">${avatarHtml(news.author_name, news.author_id, 38)}<span><small>${e(news.author_name || 'ناشناس')} · ${fmtDate(news.created_at)}</small><strong>${e(news.content.length > 120 ? news.content.slice(0, 120) + '…' : news.content)}</strong></span></button>`
+        ${news ? `<button class="news-peek" data-go="news">${avatarHtml(news.author_name, news.author_id, 38)}<span><small>${e(news.author_name || 'ناشناس')}، ${fmtDate(news.created_at)}</small><strong>${e(news.content.length > 120 ? news.content.slice(0, 120) + '…' : news.content)}</strong></span></button>`
           : `<div class="todo-row calm"><span class="todo-text"><strong>هنوز خبری نیست</strong></span><button class="link-btn" data-action="write-news">نوشتن خبر</button></div>`}
       </section>
     </div>`;
@@ -309,9 +309,9 @@ function meView() {
       <div class="plus-row"><span><b>${toFa(s.warns)}</b><small>اخطار (${toFa(s.warnsLeft)} مانده)</small></span><span><b>${toFa(s.strikes)}</b><small>استرایک (${toFa(s.strikesLeft)} مانده)</small></span></div>
       <p class="form-help">${s.strikesLeft ? `${toFa(toNext)} امتیاز مثبت دیگر تا پاک شدن یک استرایک.` : 'استرایکی نداری 🎉'} هر ۵ امتیاز مثبت یک استرایک، و بعد هر ۳ تا یک اخطار را پاک می‌کند.</p>
     </section>
-    <section><div class="section-heading"><h2>آمار</h2><span class="muted small">از ۱۰۰ · ادمین / نظر جمع</span></div>
+    <section><div class="section-heading"><h2>آمار</h2><span class="muted small">از ۱۰۰، ادمین / نظر جمع</span></div>
       <div class="surface stat-group">${STATS.map(([k, label, tone]) => `<div class="stat-line k-${tone}"><span>${label}</span><div class="track" role="img" aria-label="${label}: ${toFa(stats[k] || 0)} (ادمین)، ${toFa(Math.round(avg[k] || 0))} (نظر جمع)"><span style="width:${Math.min(100, stats[k] || 0)}%"></span><i style="width:${Math.min(100, avg[k] || 0)}%"></i></div><strong>${toFa(stats[k] || 0)}</strong></div>`).join('')}
-      <p class="form-help">نوار پررنگ: آمار ادمین · خط زیرش: میانگین نظر جمع.</p></div></section>
+      <p class="form-help">نوار پررنگ: آمار ادمین، خط زیرش: میانگین نظر جمع.</p></div></section>
     ${settingsList()}
   </div>`;
 }
@@ -341,7 +341,7 @@ function newsView() {
   return `${heading('خبرها', '', state.mode === 'live' ? `<button class="btn primary" data-action="write-news">${i('plus')}نوشتن</button>` : '')}
     ${state.news.length ? `<div class="news-feed">${state.news.map(n => `<article class="news-item">${person({ id: n.author_id, name: n.author_name || 'ناشناس' }, fmtDateTime(n.created_at))}<p class="news-body">${e(n.content)}</p></article>`).join('')}</div>`
       : empty('newspaper', 'هنوز خبری نیست', 'قرار بعدی یا خبر تازه‌ای داری؟', state.mode === 'live' ? `<button class="btn primary" data-action="write-news">نوشتن خبر</button>` : '')}
-    ${state.plus.feed?.length ? `<section class="plus-feed"><div class="section-heading"><h2>امتیازهای مثبت اخیر</h2></div><div class="surface grouped">${state.plus.feed.slice(0, 10).map(p => `<div class="plus-item">${avatarHtml(p.targetName, p.targetId, 36)}<span><strong>${e(p.targetName || '')}</strong><small>${e(p.giverName || 'ادمین')}${p.reason ? ' · «' + e(p.reason) + '»' : ''}</small></span><b>+۱</b></div>`).join('')}</div></section>` : ''}`;
+    ${state.plus.feed?.length ? `<section class="plus-feed"><div class="section-heading"><h2>امتیازهای مثبت اخیر</h2></div><div class="surface grouped">${state.plus.feed.slice(0, 10).map(p => `<div class="plus-item">${avatarHtml(p.targetName, p.targetId, 36)}<span><strong>${e(p.targetName || '')}</strong><small>${e(p.giverName || 'ادمین')}${p.reason ? '، «' + e(p.reason) + '»' : ''}</small></span><b>+۱</b></div>`).join('')}</div></section>` : ''}`;
 }
 
 /* ---------------------------------------------------------- sheets */

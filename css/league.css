@@ -188,3 +188,28 @@
 .lg-tick svg{width:16px;height:16px;stroke-width:3.6}
 .lg-ok svg{width:18px;height:18px;stroke-width:3.2}
 .lg-vs svg{width:22px;height:22px;stroke-width:2.6}
+
+/* sign-up: kickoff countdown and saved-vote feedback */
+.lg-kickoff{display:flex;align-items:center;gap:12px;padding:12px;margin-bottom:6px;border-radius:18px;background:color-mix(in srgb,var(--orange) 14%,var(--card));border:2px solid color-mix(in srgb,var(--orange) 45%,transparent)}
+.lg-kick-ic{display:grid;place-items:center;width:44px;height:44px;border-radius:14px;background:var(--orange);color:#fff;box-shadow:0 3px 0 var(--orange-d);flex:none}
+.lg-kick-ic svg{width:24px;height:24px;stroke-width:2.6}
+.lg-kick-text{flex:1;display:grid;min-width:0}
+.lg-kick-text small{font-weight:800;color:var(--muted);font-size:.75rem}
+.lg-kick-text b{font-weight:900;font-size:1.5rem;line-height:1.3;font-variant-numeric:tabular-nums;color:var(--orange)}
+.lg-ready{display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;background:var(--card-2);font-weight:900;font-size:.75rem;color:var(--muted);white-space:nowrap}
+.lg-ready.ok{background:var(--green);color:#fff}
+.lg-ready svg{width:14px;height:14px;stroke-width:3.2}
+.lg-saved{display:flex;align-items:center;gap:12px;padding:12px 14px;margin-top:6px;border-radius:18px;background:color-mix(in srgb,var(--green) 16%,var(--card));border:2px solid var(--green)}
+.lg-saved>svg{width:26px;height:26px;color:var(--green);stroke-width:2.8;flex:none}
+.lg-saved>span{display:grid;min-width:0}
+.lg-saved b{font-weight:900}
+.lg-saved small{font-weight:700;color:var(--muted);font-size:.8125rem}
+.lg-leave{margin-top:4px;color:var(--muted)!important;font-size:.8125rem!important}
+.lg-vote.on small{display:inline-flex;align-items:center;gap:4px;color:var(--blue);font-weight:900}
+.lg-vote.on small svg{width:14px;height:14px;stroke-width:3.4}
+.lg-vote.lead .lg-count{background:color-mix(in srgb,var(--yellow) 30%,var(--card-2));color:var(--text)}
+.lg-count{display:inline-flex;align-items:center;gap:4px}
+.lg-count i svg{width:13px;height:13px;color:var(--yellow-d)}
+.lg-vote.on .lg-count i svg{color:#fff}
+#leagueBox .hint svg{width:14px;height:14px;color:var(--yellow-d)}
+.lt-title strong span[data-kickoff]{font-variant-numeric:tabular-nums;color:var(--orange)}
