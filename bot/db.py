@@ -6,6 +6,7 @@ from datetime import datetime
 
 import config
 import scoring
+import push
 import strike_cases
 
 _SCHEMA = """
@@ -163,6 +164,8 @@ class Database:
         with self._lock, self._conn:
             self._conn.executescript(_SCHEMA)
             self._migrate_news_schema()
+            strike_cases.ensure_schema(self._conn)
+            push.ensure_schema(self._conn)
             for key, value in _DEFAULT_SETTINGS.items():
                 self._conn.execute(
                     "INSERT OR IGNORE INTO settings(key, value) VALUES (?, ?)",

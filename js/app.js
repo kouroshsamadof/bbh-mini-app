@@ -1,14 +1,24 @@
 /* عزیزم — Mini App (bubbly redesign). Talks to the real bot API (js/config.js).
-   league.js loads after this file and uses: MEMBERS, ME_ID, IN_TELEGRAM, tg, API_BASE,
+   league.js loads after this file and uses: MEMBERS, ME_ID, SIGNED_IN, authHeaders, tg, API_BASE,
    isAdmin, showToast, haptic, escapeHtml, toFa, avatarHtml, showScreen. */
 'use strict';
 
 /* ---------------------------------------------------------- basics */
 const tg = window.Telegram?.WebApp || null;
 const API_BASE = (window.BBH_API_BASE || '').replace(/\/+$/, '');
-const tgUser = tg?.initDataUnsafe?.user || null;
-const IN_TELEGRAM = !!(tg && tg.initData && API_BASE);
-const ME_ID = IN_TELEGRAM ? (tgUser?.id || null) : null;
+/* Two ways in: Telegram's initData inside the bot, or a session token from signing in with
+   the bot on the home-screen app (see loginSheet and bot/web_auth.py). */
+const TG_AUTH = !!(tg && tg.initData);
+const BOT_NAME = String(window.BBH_BOT_USERNAME || 'azizmstrikebot').replace(/^@/, '');
+const SESSION_KEY = 'azizam-session', PENDING_KEY = 'azizam-pending-login';
+const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const readStore = key => { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (_) { return null; } };
+const writeStore = (key, value) => { try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, JSON.stringify(value)); } catch (_) { /* private mode */ } };
+const appSession = TG_AUTH ? null : (s => (s && typeof s.token === 'string' && s.user?.id ? s : null))(readStore(SESSION_KEY));
+const tgUser = TG_AUTH ? (tg.initDataUnsafe?.user || null) : (appSession?.user || null);
+const SIGNED_IN = !!(API_BASE && (TG_AUTH || appSession));
+const ME_ID = SIGNED_IN ? (tgUser?.id || null) : null;
+const authHeaders = () => TG_AUTH ? { 'X-Init-Data': tg.initData } : appSession ? { Authorization: 'Bearer ' + appSession.token } : {};
 const MEMBERS = [];
 let isAdmin = false;
 let canCreateCase = false;
@@ -22,7 +32,9 @@ const e = escapeHtml;
 const signed = v => '\u2066' + (v > 0 ? '+' : v < 0 ? '−' : '') + toFa(Math.abs(v)) + '\u2069';
 const fmtDate = iso => { try { return new Date(iso).toLocaleDateString('fa-IR', { day: 'numeric', month: 'long' }); } catch (_) { return ''; } };
 const fmtDateTime = iso => { try { return new Date(iso).toLocaleString('fa-IR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }); } catch (_) { return ''; } };
-const haptic = kind => { try { tg?.HapticFeedback?.impactOccurred?.(kind || 'light'); } catch (_) { /* ok */ } };
+const haptic = kind => {
+  try { if (TG_AUTH) tg.HapticFeedback?.impactOccurred?.(kind || 'light'); else if (kind === 'medium' || kind === 'heavy') navigator.vibrate?.(12); } catch (_) { /* ok */ }
+};
 const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /* Same maths as bot/scoring.py: 5 pluses erase a strike, then 3 erase a warning. */
@@ -84,11 +96,11 @@ function burst(el, colors) {
 
 /* ---------------------------------------------------------- API */
 async function api(path, opts = {}) {
-  if (!IN_TELEGRAM) return { status: 0, body: null };
+  if (!SIGNED_IN) return { status: 0, body: null };
   try {
     const res = await fetch(API_BASE + path, {
       ...opts,
-      headers: { 'X-Init-Data': tg.initData, ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) },
+      headers: { ...authHeaders(), ...(opts.body ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) },
     });
     let body = null;
     if ((res.headers.get('Content-Type') || '').startsWith('application/json')) body = await res.json();
@@ -101,12 +113,17 @@ async function api(path, opts = {}) {
 const post = (path, payload) => api(path, { method: 'POST', body: JSON.stringify(payload || {}) });
 
 function markExpired() {
+  if (appSession) writeStore(SESSION_KEY, null);   // revoked or expired: sign in again
   state.mode = 'expired';
   renderStatus();
 }
 
 const ERRORS = {
   'open vote already exists': 'برای این عضو پرونده‌ی باز وجود دارد.',
+  'case already appealed': 'این پرونده قبلاً تجدیدنظر شده.',
+  'no strike to remove': 'استرایکی برای پاک کردن نمانده.',
+  'only a case that gave a strike can be appealed': 'فقط پرونده‌ای که استرایک داده تجدیدنظر دارد.',
+  'invalid duration': 'زمان رأی‌گیری نامعتبر است.',
   'cannot create a case about yourself': 'نمی‌توانی برای خودت پرونده باز کنی.',
   'cannot vote on own vote': 'پرونده درباره‌ی توست؛ نمی‌توانی رأی بدهی.',
   'voting has ended': 'زمان رأی‌گیری تمام شده.',
@@ -124,7 +141,7 @@ const errText = (body, status) => ERRORS[body?.error] || (status === 0 ? 'اتص
 
 /* ---------------------------------------------------------- loading */
 async function loadAll() {
-  if (!IN_TELEGRAM) return loadSnapshot();
+  if (!SIGNED_IN) return loadSnapshot();
   const [me, st, sv, nw, rt, pf] = await Promise.all([
     api('/api/me'), api('/api/state'), api('/api/strike-votes'), api('/api/news'), api('/api/stat-ratings'), api('/api/plus-feed'),
   ]);
@@ -166,27 +183,89 @@ async function refresh() {
 function renderStatus() {
   const bar = $('#statusBar');
   const text = {
-    snapshot: 'خارج از تلگرام فقط نمایش است. پنل را از داخل ربات باز کن.',
+    snapshot: 'برای دیدن اطلاعات زنده و رأی دادن، با تلگرام وارد شو.',
     offline: 'اتصال به سرور ربات برقرار نشد — اطلاعات ممکن است قدیمی باشد.',
-    expired: 'نشست تلگرام منقضی شده — پنل را ببند و دوباره از ربات باز کن.',
+    expired: TG_AUTH ? 'نشست تلگرام منقضی شده — پنل را ببند و دوباره از ربات باز کن.' : 'ورودت منقضی شده — دوباره با تلگرام وارد شو.',
   }[state.mode];
+  const canLogin = !TG_AUTH && (state.mode === 'snapshot' || state.mode === 'expired');
   bar.hidden = !text;
-  if (text) bar.innerHTML = `${i(state.mode === 'offline' ? 'wifi-off' : 'circle-alert')}<span>${text}</span>${state.mode === 'offline' ? `<button class="link-btn" data-action="retry">${i('refresh-cw')}دوباره</button>` : ''}`;
+  if (text) bar.innerHTML = `${i(state.mode === 'offline' ? 'wifi-off' : 'circle-alert')}<span>${text}</span>${state.mode === 'offline' ? `<button class="link-btn" data-action="retry">${i('refresh-cw')}دوباره</button>` : ''}${canLogin ? `<button class="link-btn" data-action="login">${i('send')}ورود</button>` : ''}`;
 }
 
 /* ---------------------------------------------------------- navigation */
 const TITLES = { home: 'خانه', cases: 'پرونده‌ها', league: 'لیگ', me: 'من', rankings: 'رتبه‌بندی', news: 'خبرها' };
-function showScreen(name) {
-  state.screen = TITLES[name] ? name : 'home';
+const TABS = ['home', 'cases', 'league', 'me'];
+const PARENT = { rankings: 'home', news: 'home' };   // pushed pages, opened from home
+const scrollMemory = {};
+let pendingScreen = null, sheetPopping = false;   // sheetPopping: a back() for the sheet is already on its way
+function popSheetEntry() { if (!sheetPopping) { sheetPopping = true; history.back(); } }
+
+/* History mirrors the app: home is the root entry, any other screen sits one entry above it,
+   and an open sheet adds one more. So the phone's back gesture (and Telegram's back button)
+   closes the sheet, then returns home, then leaves the app, like a native app. */
+function showScreen(name, opts = {}) {
+  const next = TITLES[name] ? name : 'home', prev = state.screen;
+  if (next === prev && !opts.fromHistory) {
+    if (sheet().open) { closeSheet(); render(); return; }
+    window.scrollTo({ top: 0, behavior: reduceMotion() ? 'auto' : 'smooth' });   // re-tap a tab: back to top
+    return;
+  }
+  if (!opts.fromHistory) {
+    if (history.state?.sheet) { pendingScreen = next; popSheetEntry(); return; }   // popstate closes the sheet, then comes back here
+    const atRoot = (history.state?.screen || 'home') === 'home';
+    if (next === 'home') { if (!atRoot) { history.back(); return; } }
+    else if (atRoot) history.pushState({ screen: next }, '');
+    else history.replaceState({ screen: next }, '');
+  }
+  scrollMemory[prev] = window.scrollY;
+  state.screen = next;
   render();
-  window.scrollTo({ top: 0, behavior: 'instant' });
+  window.scrollTo({ top: PARENT[next] ? 0 : (scrollMemory[next] || 0), behavior: 'instant' });
+  enterScreen(screenDirection(prev, next));
+  syncBackButton();
   if (state.screen === 'league' && window.onLeagueShow) window.onLeagueShow();
 }
+
+function screenDirection(prev, next) {
+  if (PARENT[next] === prev) return 'push';
+  if (PARENT[prev] === next) return 'pop';
+  return TABS.indexOf(PARENT[next] || next) > TABS.indexOf(PARENT[prev] || prev) ? 'tab-next' : 'tab-prev';
+}
+
+/* Enter-only motion: the old screen goes instantly, the new one settles in. In RTL "forward"
+   arrives from the left. Pushed pages travel further than tab switches. */
+function enterScreen(dir) {
+  const el = $('#content');
+  if (reduceMotion()) { el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160, easing: 'ease' }); return; }
+  const push = dir === 'push' || dir === 'pop';
+  const dx = (push ? 32 : 14) * (dir === 'push' || dir === 'tab-next' ? -1 : 1);
+  el.animate([{ opacity: 0, transform: `translateX(${dx}px)` }, { opacity: 1, transform: 'none' }],
+    { duration: push ? 300 : 230, easing: 'cubic-bezier(.23,1,.32,1)' });
+}
+
+function syncBackButton() {
+  if (!TG_AUTH) return;
+  try { (sheet().open || (history.state?.screen || 'home') !== 'home') ? tg.BackButton.show() : tg.BackButton.hide(); } catch (_) { /* older clients */ }
+  // While a sheet is open, a downward drag is for the sheet, not for minimising the Mini App.
+  try { sheet().open ? tg.disableVerticalSwipes?.() : tg.enableVerticalSwipes?.(); } catch (_) { /* Bot API < 7.7 */ }
+}
+
+addEventListener('popstate', ev => {
+  sheetPopping = false;
+  const st = ev.state || {};
+  if (sheet().open && !st.sheet) closeSheet({ fromHistory: true });
+  const screen = st.screen || 'home';
+  if (screen !== state.screen) showScreen(screen, { fromHistory: true });
+  const target = pendingScreen;
+  pendingScreen = null;
+  if (target && target !== state.screen) showScreen(target);
+  syncBackButton();
+});
 
 function render() {
   renderStatus();
   const views = { home: homeView, cases: casesView, league: () => '<div id="leagueBox"></div>', me: meView, rankings: rankingsView, news: newsView };
-  $('#content').innerHTML = views[state.screen]();
+  $('#content').innerHTML = state.mode === 'loading' ? skeletonView() : views[state.screen]();
   const navName = { rankings: 'home', news: 'home' }[state.screen] || state.screen;
   $$('.nav-btn').forEach(b => b.toggleAttribute('aria-current', b.dataset.screen === navName));
   $('#caseBadge').hidden = !pendingCases().length;
@@ -196,29 +275,52 @@ function render() {
   startCountdowns();
 }
 
+/* Placeholder shaped like the home screen, so the first paint doesn't jump when data lands. */
+function skeletonView() {
+  const block = cls => `<span class="skel ${cls}"></span>`;
+  return `<div class="skel-page" aria-busy="true"><span class="sr-only" role="status">در حال بارگذاری…</span>
+    ${block('skel-card')}
+    <div class="stack"><div>${block('skel-title')}${block('skel-block')}${block('skel-block short')}</div>
+    <div class="skel-quick">${block('skel-sq')}${block('skel-sq')}${block('skel-sq')}${block('skel-sq')}</div>
+    <div>${block('skel-title')}${block('skel-block')}</div></div></div>`;
+}
+
 /* ---------------------------------------------------------- shared bits */
-const heading = (title, sub = '', action = '') => `<div class="page-heading"><div><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>${action}</div>`;
+const heading = (title, sub = '', action = '') => `<div class="page-heading">${PARENT[state.screen] ? `<button class="back-btn" data-action="back" aria-label="برگشت">${i('chevron-right')}</button>` : ''}<div class="page-title"><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>${action}</div>`;
 const empty = (icon, title, text, action = '') => `<div class="empty">${i(icon)}<h3>${title}</h3><p>${text}</p>${action}</div>`;
 const person = (m, sub) => `<div class="person">${avatarHtml(m?.name, m?.id)}<div class="person-text"><strong>${e(m?.name || 'عضو پیشین')}</strong>${sub ? `<small>${sub}</small>` : ''}</div></div>`;
 const pendingCases = () => state.cases.filter(c => c.target_id !== ME_ID && !c.my_vote);
 const nowServer = () => Date.now() + state.serverOffset;
 const secondsLeft = c => Math.max(0, Math.round((new Date(c.closes_at) - nowServer()) / 1000));
-const clock = s => `${toFa(Math.floor(s / 60))}:${toFa(String(s % 60).padStart(2, '0'))}`;
+const pad2 = n => String(n).padStart(2, '0');
+const clock = s => s >= 3600
+  ? `${toFa(Math.floor(s / 3600))}:${toFa(pad2(Math.floor(s / 60) % 60))}:${toFa(pad2(s % 60))}`
+  : `${toFa(Math.floor(s / 60))}:${toFa(pad2(s % 60))}`;
+/* Voting lengths the proposer can pick (minutes); must match strike_cases.CASE_MINUTES. */
+const CASE_LENGTHS = [[5, '۵ دقیقه'], [15, '۱۵ دقیقه'], [60, '۱ ساعت'], [180, '۳ ساعت'], [1440, '۱ روز']];
 
+/* An appeal is a vote to remove the strike an earlier case gave: "clear" = remove it,
+   "strike" = keep it. Removing needs more votes than keeping. */
+const CHOICES = {
+  case: { strike: ['استرایک', 'x'], clear: ['بخشش', 'sparkles'] },
+  appeal: { strike: ['بماند', 'scale'], clear: ['پاک شود', 'sparkles'] },
+};
 function ballot(c, featured = false) {
   const own = c.target_id === ME_ID, voted = c.my_vote, total = c.strikes + c.clears;
+  const kind = c.appeal_of ? 'appeal' : 'case', labels = CHOICES[kind];
   const target = memberById(c.target_id) || { id: c.target_id, name: c.target_name };
   const left = secondsLeft(c);
   const canClose = !left && (c.proposer_id === ME_ID || isAdmin);
   return `<article class="ballot ${featured ? 'featured' : ''}" data-voted="${voted || ''}">
-    <div class="ballot-top"><span class="case-ref">پرونده‌ی ${toFa(c.id)}</span><span class="badge ${voted ? 'green' : ''}">${voted ? i('check') + 'رأی‌ات ثبت شده' : own ? 'درباره‌ی توست' : 'منتظر رأی تو'}</span></div>
-    ${person(target, `ثبت‌شده توسط ${e(c.proposer_name || nameOf(c.proposer_id))}`)}
+    <div class="ballot-top"><span class="case-ref">${c.appeal_of ? `${i('refresh-cw')}تجدیدنظر پرونده‌ی ${toFa(c.appeal_of)}` : `پرونده‌ی ${toFa(c.id)}`}</span><span class="badge ${voted ? 'green' : ''}">${voted ? i('check') + 'رأی‌ات ثبت شده' : own ? 'درباره‌ی توست' : 'منتظر رأی تو'}</span></div>
+    ${person(target, `${c.appeal_of ? 'درخواست از' : 'ثبت‌شده توسط'} ${e(c.proposer_name || nameOf(c.proposer_id))}`)}
+    ${c.appeal_of ? `<p class="appeal-question">استرایک پرونده‌ی ${toFa(c.appeal_of)} پاک شود؟ <small>برای پاک شدن، «پاک شود» باید بیشتر باشد.</small></p>` : ''}
     ${c.reason ? `<p class="case-reason">${e(c.reason)}</p>` : ''}
-    ${own ? '<div class="note blue">این پرونده درباره‌ی توست؛ نمی‌توانی رأی بدهی.</div>' : `<div class="vote-options">
+    ${own ? `<div class="note blue">این ${c.appeal_of ? 'تجدیدنظر' : 'پرونده'} درباره‌ی توست؛ نمی‌توانی رأی بدهی.</div>` : `<div class="vote-options">
       ${['strike', 'clear'].map(ch => `<button class="vote-button" data-choice="${ch}" aria-pressed="${voted === ch}" data-action="vote" data-case="${c.id}" ${left ? '' : 'disabled'}>
-        <span><i class="vote-ic">${i(voted === ch ? 'check' : ch === 'strike' ? 'x' : 'sparkles')}</i>${ch === 'strike' ? 'استرایک' : 'بخشش'}</span><b>${toFa(ch === 'strike' ? c.strikes : c.clears)}</b></button>`).join('')}
+        <span><i class="vote-ic">${i(voted === ch ? 'check' : labels[ch][1])}</i>${labels[ch][0]}</span><b>${toFa(ch === 'strike' ? c.strikes : c.clears)}</b></button>`).join('')}
     </div>`}
-    <div class="vote-progress" role="img" aria-label="${toFa(c.strikes)} استرایک، ${toFa(c.clears)} بخشش"><span style="width:${total ? c.strikes / total * 100 : 0}%"></span></div>
+    <div class="vote-progress" role="img" aria-label="${toFa(c.strikes)} ${labels.strike[0]}، ${toFa(c.clears)} ${labels.clear[0]}"><span style="width:${total ? c.strikes / total * 100 : 0}%"></span></div>
     <div class="ballot-footer"><span>${i('users')}${toFa(total)} رأی</span><span class="timer">${i('clock-3')}<span data-closes="${e(c.closes_at)}">${left ? clock(left) : 'تمام شد'}</span></span></div>
     ${canClose ? `<button class="btn soft wide" data-action="close-case" data-case="${c.id}">${i('check-check')}اعلام نتیجه</button>` : ''}
     ${voted && left ? `<p class="form-hint">${i('check-check')}تا پایان زمان می‌توانی رأیت را عوض کنی.</p>` : ''}
@@ -240,25 +342,27 @@ function homeView() {
   return `<section class="me-card ${pend.length ? 'is-pending' : ''}">
       <div class="me-top">${avatarHtml(me?.name || tgUser?.first_name, me?.id || ME_ID, 64, 'lg')}<div class="me-hello"><p class="greeting">${me ? `سلام ${e(me.name)}` : tgUser ? `سلام ${e(tgUser.first_name)}` : 'سلام!'}</p><h1>${title}</h1></div></div>
       ${me ? `<button class="me-stats" data-go="me" aria-label="امتیازهای من"><span><b>${signed(s.final)}</b><small>امتیاز</small></span><span><b>${toFa(rankOf(me.id))}</b><small>رتبه</small></span><span><b>${toFa(s.strikesLeft)}</b><small>استرایک</small></span></button>`
-        : state.mode === 'live' ? `<button class="btn on-card wide" data-action="register">${i('plus')}عضویت در برادری</button>` : ''}
+        : state.mode === 'live' ? `<button class="btn on-card wide" data-action="register">${i('plus')}عضویت در برادری</button>`
+        : !TG_AUTH && state.mode !== 'loading' && state.mode !== 'offline' ? `<button class="btn on-card wide" data-action="login">${i('send')}ورود با تلگرام</button>` : ''}
     </section>
-    <nav class="quick" aria-label="کارهای سریع">
+    <div class="stack">
+      ${pushPrompt()}
+      <section><div class="section-heading"><h2>امروز</h2>${state.cases.length ? `<button class="link-btn" data-go="cases">همه‌ی پرونده‌ها ${i('chevron-left')}</button>` : ''}</div>
+        <div class="todo">${todo.join('')}</div>
+        ${others.length ? `<div class="surface compact-list">${others.slice(0, 3).map(c => `<button class="compact-row" data-go="cases">${person(memberById(c.target_id) || { id: c.target_id, name: c.target_name }, c.target_id === ME_ID ? 'درباره‌ی توست' : c.my_vote ? 'رأی‌ات ثبت شده' : 'منتظر رأی تو')}<span class="muted small">دیدن</span>${i('chevron-left')}</button>`).join('')}</div>` : ''}
+      </section>
+      <nav class="quick" aria-label="کارهای سریع">
       <button class="qa red" data-action="new-case"><span>${i('scale')}</span>پرونده</button>
       <button class="qa green" data-action="give-plus"><span>${i('sparkles')}</span>امتیاز مثبت</button>
       <button class="qa blue" data-action="write-news"><span>${i('newspaper')}</span>خبر</button>
       <button class="qa orange" data-go="league"><span>${i('flame')}</span>لیگ</button>
     </nav>
-    <div class="stack">
-      <section><div class="section-heading"><h2>امروز</h2>${state.cases.length ? `<button class="link-btn" data-go="cases">همه‌ی پرونده‌ها ${i('chevron-left')}</button>` : ''}</div>
-        <div class="todo">${todo.join('')}</div>
-        ${others.length ? `<div class="surface compact-list">${others.slice(0, 3).map(c => `<button class="compact-row" data-go="cases">${person(memberById(c.target_id) || { id: c.target_id, name: c.target_name }, c.target_id === ME_ID ? 'درباره‌ی توست' : c.my_vote ? 'رأی‌ات ثبت شده' : 'منتظر رأی تو')}<span class="muted small">دیدن</span>${i('chevron-left')}</button>`).join('')}</div>` : ''}
-      </section>
-      ${top.length ? `<section><div class="section-heading"><h2>بالای جدول</h2><button class="link-btn" data-go="rankings">رتبه‌بندی ${i('chevron-left')}</button></div>
-        <div class="top3">${top.map((m, k) => `<button class="top3-card t${k + 1}" data-action="member" data-id="${m.id}">${k === 0 ? `<span class="top3-crown">${i('crown')}</span>` : ''}${avatarHtml(m.name, m.id, 58, 'lg')}<i class="medal m${k + 1}">${toFa(k + 1)}</i><strong>${e(m.name)}</strong><span class="points">${signed(m.final)}</span></button>`).join('')}</div></section>` : ''}
       <section><div class="section-heading"><h2>خبر تازه</h2><button class="link-btn" data-go="news">همه ${i('chevron-left')}</button></div>
         ${news ? `<button class="news-peek" data-go="news">${avatarHtml(news.author_name, news.author_id, 38)}<span><small>${e(news.author_name || 'ناشناس')}، ${fmtDate(news.created_at)}</small><strong>${e(news.content.length > 120 ? news.content.slice(0, 120) + '…' : news.content)}</strong>${reactSummary(news) ? `<em class="peek-reacts">${reactSummary(news)}</em>` : ''}</span></button>`
           : `<div class="todo-row calm"><span class="todo-text"><strong>هنوز خبری نیست</strong></span><button class="link-btn" data-action="write-news">نوشتن خبر</button></div>`}
       </section>
+      ${top.length ? `<section><div class="section-heading"><h2>بالای جدول</h2><button class="link-btn" data-go="rankings">رتبه‌بندی ${i('chevron-left')}</button></div>
+        <div class="top3">${top.map((m, k) => `<button class="top3-card t${k + 1}" data-action="member" data-id="${m.id}">${k === 0 ? `<span class="top3-crown">${i('crown')}</span>` : ''}${avatarHtml(m.name, m.id, 58, 'lg')}<i class="medal m${k + 1}">${toFa(k + 1)}</i><strong>${e(m.name)}</strong><span class="points">${signed(m.final)}</span></button>`).join('')}</div></section>` : ''}
     </div>`;
 }
 
@@ -278,25 +382,46 @@ function casesView() {
 }
 
 function historyCard(c) {
-  const result = c.winner === 'strike' ? ['red', 'scale', 'استرایک ثبت شد'] : c.winner === 'clear' ? ['green', 'check', 'بخشیده شد'] : ['', 'clock-3', 'بدون رأی'];
-  return `<article class="history-card">
-    <div class="history-meta"><span>پرونده‌ی ${toFa(c.id)}</span><span>${fmtDate(c.closes_at)}</span></div>
-    ${person(memberById(c.target_id) || { id: c.target_id, name: c.target_name }, `ثبت‌شده توسط ${e(c.proposer_name || '')}`)}
+  const labels = CHOICES[c.appeal_of ? 'appeal' : 'case'];
+  const result = c.appeal_of
+    ? (c.winner === 'clear' ? ['green', 'check', 'استرایک پاک شد'] : c.winner === 'strike' ? ['red', 'scale', 'استرایک ماند'] : ['', 'clock-3', 'بدون رأی؛ استرایک ماند'])
+    : (c.winner === 'strike' ? ['red', 'scale', 'استرایک ثبت شد'] : c.winner === 'clear' ? ['green', 'check', 'بخشیده شد'] : ['', 'clock-3', 'بدون رأی']);
+  // An appeal of this case, open or finished, if there is one.
+  const appeal = !c.appeal_of && [...state.cases, ...state.history].find(x => x.appeal_of === c.id);
+  const appealLine = appeal
+    ? `<p class="appeal-status">${i('refresh-cw')}${appeal.status === 'open' ? 'تجدیدنظر در حال رأی‌گیری است' : appeal.winner === 'clear' ? 'با تجدیدنظر، این استرایک پاک شد' : 'تجدیدنظر شد؛ استرایک ماند'}</p>`
+    : c.winner === 'strike' && !c.appeal_of && state.mode === 'live'
+      ? `<button class="btn soft wide appeal-btn" data-action="appeal" data-case="${c.id}">${i('refresh-cw')}درخواست تجدیدنظر</button>` : '';
+  return `<article class="history-card ${c.appeal_of ? 'is-appeal' : ''}">
+    <div class="history-meta"><span>${c.appeal_of ? `تجدیدنظر پرونده‌ی ${toFa(c.appeal_of)}` : `پرونده‌ی ${toFa(c.id)}`}</span><span>${fmtDate(c.closes_at)}</span></div>
+    ${person(memberById(c.target_id) || { id: c.target_id, name: c.target_name }, `${c.appeal_of ? 'درخواست از' : 'ثبت‌شده توسط'} ${e(c.proposer_name || '')}`)}
     ${c.reason ? `<p class="case-reason">${e(c.reason)}</p>` : ''}
-    <div class="history-result"><span class="badge ${result[0]}">${i(result[1])}${result[2]}</span><span>${toFa(c.strikes)} / ${toFa(c.clears)} رأی</span>${c.my_vote ? `<span class="muted small">رأی تو: ${c.my_vote === 'strike' ? 'استرایک' : 'بخشش'}</span>` : ''}</div>
+    <div class="history-result"><span class="badge ${result[0]}">${i(result[1])}${result[2]}</span><span>${toFa(c.strikes)} / ${toFa(c.clears)} رأی</span>${c.my_vote ? `<span class="muted small">رأی تو: ${labels[c.my_vote]?.[0] || ''}</span>` : ''}</div>
+    ${appealLine}
   </article>`;
+}
+
+function appealSheet(caseId) {
+  requireMember(() => {
+    const c = state.history.find(x => x.id === caseId);
+    if (!c) return;
+    openSheet('درخواست تجدیدنظر', `استرایک پرونده‌ی ${toFa(c.id)} برای ${e(c.target_name || nameOf(c.target_id))}`, `<form id="appealForm" data-case="${c.id}">
+      <div class="note blue">جمع دوباره رأی می‌دهد: اگر «پاک شود» بیشتر از «بماند» شود، همین استرایک برداشته می‌شود. مساوی یعنی می‌ماند. هر پرونده فقط یک بار تجدیدنظر دارد.</div>
+      <div class="field"><label for="appealReason">چرا باید پاک شود؟ <span class="optional">اختیاری</span></label><textarea id="appealReason" name="reason" maxlength="500" rows="3" placeholder="مثلاً: اشتباه شد، یا جبران کرده."></textarea></div>
+      <fieldset class="field length-field"><legend>رأی‌گیری چقدر باز باشد؟</legend><div class="length-chips">${CASE_LENGTHS.map(([m, label], k) => `<label class="length-chip"><input type="radio" name="minutes" value="${m}" ${k === 0 ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div></fieldset>
+      <button class="btn primary wide" type="submit">${i('refresh-cw')}شروع رأی‌گیری تجدیدنظر</button></form>`);
+  });
 }
 
 /* ---------------------------------------------------------- me / profile */
 function meView() {
   const me = state.me;
   if (!me) {
-    return `${heading('من')}${empty('user-round', state.mode === 'live' ? 'هنوز عضو برادری نیستی' : 'پنل را از داخل تلگرام باز کن', state.mode === 'live' ? 'با عضویت می‌توانی رأی بدهی، پرونده ثبت کنی و در لیگ باشی.' : 'پروفایل فقط داخل تلگرام دیده می‌شود.', state.mode === 'live' ? `<button class="btn primary" data-action="register">عضویت در برادری</button>` : '')}${settingsList()}`;
+    const live = state.mode === 'live', login = !live && !TG_AUTH;
+    return `${heading('من')}${empty('user-round', live ? 'هنوز عضو برادری نیستی' : login ? 'با تلگرام وارد شو' : 'پنل را از داخل تلگرام باز کن', live ? 'با عضویت می‌توانی رأی بدهی، پرونده ثبت کنی و در لیگ باشی.' : login ? 'یک بار در ربات تأیید کن؛ این گوشی وارد می‌ماند.' : 'پروفایل فقط داخل تلگرام دیده می‌شود.', live ? `<button class="btn primary" data-action="register">عضویت در برادری</button>` : login ? `<button class="btn primary" data-action="login">${i('send')}ورود با تلگرام</button>` : '')}${settingsList()}`;
   }
   const s = summarize(me), rank = rankOf(me.id);
   const toNext = s.strikesLeft ? 5 - (s.plus % 5) : 0;
-  const stats = me.stats || {}, avg = me.ratingAvg || {};
-  const STATS = [['iq', 'هوش', 'blue'], ['comedy', 'طنز', 'orange'], ['simp', 'سیمپ', 'pink'], ['retardness', 'ریتاردنس', 'teal']];
   return `${heading('پروفایل من')}
   <div class="stack">
     <section class="identity">
@@ -309,11 +434,28 @@ function meView() {
       <div class="plus-row"><span><b>${toFa(s.warns)}</b><small>اخطار (${toFa(s.warnsLeft)} مانده)</small></span><span><b>${toFa(s.strikes)}</b><small>استرایک (${toFa(s.strikesLeft)} مانده)</small></span></div>
       <p class="form-help">${s.strikesLeft ? `${toFa(toNext)} امتیاز مثبت دیگر تا پاک شدن یک استرایک.` : 'استرایکی نداری 🎉'} هر ۵ امتیاز مثبت یک استرایک، و بعد هر ۳ تا یک اخطار را پاک می‌کند.</p>
     </section>
-    <section><div class="section-heading"><h2>آمار</h2><span class="muted small">از ۱۰۰، ادمین / نظر جمع</span></div>
-      <div class="surface stat-group">${STATS.map(([k, label, tone]) => `<div class="stat-line k-${tone}"><span>${label}</span><div class="track" role="img" aria-label="${label}: ${toFa(stats[k] || 0)} (ادمین)، ${toFa(Math.round(avg[k] || 0))} (نظر جمع)"><span style="width:${Math.min(100, stats[k] || 0)}%"></span><i style="width:${Math.min(100, avg[k] || 0)}%"></i></div><strong>${toFa(stats[k] || 0)}</strong></div>`).join('')}
-      <p class="form-help">نوار پررنگ: آمار ادمین، خط زیرش: میانگین نظر جمع.</p></div></section>
+    <section><div class="section-heading"><h2>آمار</h2><span class="muted small">از ۱۰۰، نظر اعضا</span></div>${statBars(me)}</section>
     ${settingsList()}
   </div>`;
+}
+
+/* Stats: the bar and number are the members' average rating. No ratings yet shows "—",
+   not a lone "۰" that reads like a stray dot. */
+const STAT_DEFS = [['iq', 'هوش', 'blue'], ['comedy', 'طنز', 'orange'], ['simp', 'سیمپ', 'pink'], ['retardness', 'ریتاردنس', 'teal']];
+function statBars(m) {
+  const live = state.ratings.averages?.[m.id] || {}, own = m.id === ME_ID;
+  const rows = STAT_DEFS.map(([k, label, tone]) => {
+    const count = Number(live[k]?.count) || 0;
+    const avg = Number(live[k]?.avg ?? m.ratingAvg?.[k]) || 0;
+    const has = count > 0 || avg > 0;
+    return { k, label, tone, count, avg: Math.min(100, avg), has };
+  });
+  const raters = Math.max(0, ...rows.map(r => r.count)), any = rows.some(r => r.has);
+  const note = any
+    ? `میانگین نظر ${raters ? toFa(raters) + ' نفر از ' : ''}اعضا.`
+    : own ? 'هنوز کسی به تو نمره نداده. بقیه از رتبه‌بندی، روی اسمت می‌زنند و نظر می‌دهند.' : 'هنوز کسی نمره نداده؛ اولین نفر باش.';
+  return `<div class="surface stat-group">${rows.map(r => `<div class="stat-line k-${r.tone} ${r.has ? '' : 'is-empty'}"><span>${r.label}</span><div class="track" role="img" aria-label="${r.label}: ${r.has ? toFa(Math.round(r.avg)) + ' از ۱۰۰' : 'بدون نظر'}"><span style="width:${r.avg}%"></span></div><strong>${r.has ? toFa(Math.round(r.avg)) : '—'}</strong></div>`).join('')}
+    <p class="form-help">${note}</p></div>`;
 }
 
 function settingsList() {
@@ -323,6 +465,9 @@ function settingsList() {
     <button class="settings-row" data-action="history">${i('clock-3')}<span>تاریخچه‌ی پرونده‌ها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="rules">${i('shield-check')}<span>قانون دادگاه و امتیازها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="theme">${i(theme() === 'dark' ? 'sun' : 'moon')}<span>${theme() === 'dark' ? 'حالت روشن' : 'حالت تیره'}</span>${i('chevron-left')}</button>
+    ${pushRow()}
+    ${STANDALONE ? '' : `<button class="settings-row" data-action="install">${i('arrow-down-to-line')}<span>نصب روی صفحه‌ی گوشی</span>${i('chevron-left')}</button>`}
+    ${appSession ? `<button class="settings-row" data-action="logout">${i('log-out')}<span>خروج از حساب در این گوشی</span>${i('chevron-left')}</button>` : ''}
   </section>`;
 }
 
@@ -339,16 +484,16 @@ function rankingsView() {
 
 const REACTIONS = [
   { k: 'fire', e: '🔥' }, { k: 'laugh', e: '😂' }, { k: 'heart', e: '❤️' },
-  { k: 'clap', e: '👏' }, { k: 'skull', e: '💀' }, { k: 'lame', t: 'تافهههه' },
+  { k: 'clap', e: '👏' }, { k: 'skull', e: '💀' }, { k: 'lame', t: 'تافهههه' }, { k: 'halal', t: 'حلال اولسون' },
 ];
 const reactLabel = r => r.t ? `<span class="react-word">${r.t}</span>` : `<span class="react-emoji">${r.e}</span>`;
 function reactBar(n) {
   const counts = n.reactions || {}, mine = new Set(n.myReactions || []);
   const chips = REACTIONS.filter(r => counts[r.k] || mine.has(r.k)).map(r =>
-    `<button class="react ${mine.has(r.k) ? 'on' : ''} ${r.k === 'lame' ? 'lame' : ''}" data-action="react" data-news="${n.id}" data-r="${r.k}" aria-pressed="${mine.has(r.k)}">${reactLabel(r)}<b>${toFa(counts[r.k] || 0)}</b></button>`).join('');
+    `<button class="react ${mine.has(r.k) ? 'on' : ''} ${r.t ? 'word ' + r.k : ''}" data-action="react" data-news="${n.id}" data-r="${r.k}" aria-pressed="${mine.has(r.k)}">${reactLabel(r)}<b>${toFa(counts[r.k] || 0)}</b></button>`).join('');
   const open = state.picker === n.id;
   return `<div class="reacts">${chips}${state.mode === 'live' ? `<button class="react add ${open ? 'on' : ''}" data-action="react-picker" data-news="${n.id}" aria-expanded="${open}" aria-label="واکنش">${i(open ? 'x' : 'plus')}</button>` : ''}</div>
-    ${open ? `<div class="react-picker">${REACTIONS.map(r => `<button class="pick ${mine.has(r.k) ? 'on' : ''} ${r.k === 'lame' ? 'lame' : ''}" data-action="react" data-news="${n.id}" data-r="${r.k}">${reactLabel(r)}</button>`).join('')}</div>` : ''}`;
+    ${open ? `<div class="react-picker">${REACTIONS.map(r => `<button class="pick ${mine.has(r.k) ? 'on' : ''} ${r.t ? 'word ' + r.k : ''}" data-action="react" data-news="${n.id}" data-r="${r.k}">${reactLabel(r)}</button>`).join('')}</div>` : ''}`;
 }
 const reactSummary = n => REACTIONS.filter(r => (n.reactions || {})[r.k]).slice(0, 3).map(r => `<span>${r.e || r.t} ${toFa(n.reactions[r.k])}</span>`).join('');
 
@@ -362,19 +507,37 @@ function newsView() {
 /* ---------------------------------------------------------- sheets */
 const sheet = () => $('#sheet');
 function openSheet(title, sub, body) {
+  if (sheet().dataset.closing) { sheet().getAnimations().forEach(an => an.cancel()); sheet()._finishClose?.(); }   // reopening mid-close
   const wasOpen = sheet().open;
-  $('#sheetBody').innerHTML = `<div class="sheet-content"><div class="sheet-heading"><div><h2 id="sheetTitle">${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div><button class="icon-btn" data-action="close-sheet" aria-label="بستن">${i('x')}</button></div>${body}</div>`;
-  if (!wasOpen) { sheet().showModal(); document.body.style.overflow = 'hidden'; }
+  $('#sheetBody').innerHTML = `<div class="sheet-content"><div class="sheet-grab" aria-hidden="true"></div><div class="sheet-heading"><div><h2 id="sheetTitle">${title}</h2>${sub ? `<p>${sub}</p>` : ''}</div><button class="icon-btn" data-action="close-sheet" aria-label="بستن">${i('x')}</button></div>${body}</div>`;
+  if (!wasOpen) {
+    sheet().showModal();
+    document.body.style.overflow = 'hidden';
+    if (!history.state?.sheet) history.pushState({ ...(history.state || {}), sheet: 1 }, '');
+    syncBackButton();
+  }
 }
-function closeSheet() {
+function closeSheet(opts = {}) {
   const el = sheet();
-  if (!el.open) return;
-  if (reduceMotion()) { el.close(); return; }
-  el.animate([{ transform: 'translateY(0)' }, { transform: 'translateY(100%)' }], { duration: 220, easing: 'cubic-bezier(.32,.72,0,1)' }).finished.then(() => el.close()).catch(() => el.close());
+  if (!el.open || el.dataset.closing) return;
+  if (!opts.fromHistory && history.state?.sheet) { popSheetEntry(); return; }   // popstate calls back in
+  el.dataset.closing = '1';
+  el.classList.add('closing');
+  const from = Number(el.dataset.dragY || 0);
+  const done = () => { if (!el.dataset.closing) return; el.close(); el.classList.remove('closing'); delete el.dataset.closing; delete el.dataset.dragY; el.style.transform = ''; };
+  el._finishClose = done;
+  if (reduceMotion()) { done(); return; }
+  el.animate([{ transform: `translateY(${from}px)` }, { transform: 'translateY(100%)' }], { duration: from ? 200 : 240, easing: 'cubic-bezier(.32,.72,0,1)' }).finished.then(done, done);
 }
 
 function requireMember(fn) {
-  if (state.mode !== 'live') { showToast(state.mode === 'expired' ? 'پنل را دوباره از ربات باز کن.' : 'این کار فقط داخل تلگرام شدنی است.', 'warn'); return; }
+  if (state.mode === 'loading') { showToast('یک لحظه، دارد بارگذاری می‌شود…', 'warn'); return; }
+  if (state.mode !== 'live') {
+    if (state.mode === 'offline') showToast('اتصال برقرار نشد — دوباره تلاش کن.', 'warn');
+    else if (!TG_AUTH) loginSheet();
+    else showToast(state.mode === 'expired' ? 'پنل را دوباره از ربات باز کن.' : 'این کار فقط داخل تلگرام شدنی است.', 'warn');
+    return;
+  }
   if (!state.me) { registerSheet(fn); return; }
   fn();
 }
@@ -387,13 +550,179 @@ function registerSheet(next) {
     <button class="btn primary wide" type="submit">عضویت</button></form>`);
 }
 
+/* ---------------------------------------------------------- sign in & install (home-screen app) */
+/* Outside Telegram: get a code from the API, confirm it in the bot, then poll for a session.
+   The pending code is kept in localStorage because iOS may reload the app while the user is
+   in Telegram; init() resumes it. */
+let loginTimer = null, loginBusy = false;
+const loginLink = code => `https://t.me/${BOT_NAME}?start=login_${code}`;
+async function loginSheet() {
+  if (TG_AUTH) return;
+  if (!API_BASE) { showToast('آدرس سرور تنظیم نشده.', 'bad'); return; }
+  let pend = readStore(PENDING_KEY);
+  if (!pend?.code || !(pend.expires > Date.now())) {
+    renderLogin(null, 'در حال آماده‌سازی…');
+    const res = await fetch(API_BASE + '/api/auth/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      .then(r => (r.ok ? r.json() : null)).catch(() => null);
+    if (!res?.code) { renderLogin(null, 'اتصال به سرور برقرار نشد.', true); return; }
+    pend = { code: res.code, secret: res.secret, expires: Date.now() + (res.expiresIn || 300) * 1000 };
+    writeStore(PENDING_KEY, pend);
+  }
+  renderLogin(pend, 'منتظر تأیید در تلگرام…');
+  pollLogin();
+}
+function renderLogin(pend, status, failed) {
+  openSheet('ورود با تلگرام', 'یک بار تأیید کن؛ این گوشی وارد می‌ماند.', `
+    <ol class="login-steps"><li>دکمه‌ی زیر را بزن تا ربات عزیزم در تلگرام باز شود.</li><li>در ربات <b>Start</b> و بعد «آره، خودم بودم» را بزن.</li><li>برگرد همین‌جا؛ خودت وارد می‌شوی.</li></ol>
+    ${pend ? `<a class="btn primary wide" href="${loginLink(pend.code)}" target="_blank" rel="noopener">${i('send')}باز کردن تلگرام</a>
+      <p class="sheet-foot">باز نشد؟ <a href="tg://resolve?domain=${BOT_NAME}&amp;start=login_${pend.code}">این لینک</a> را امتحان کن.</p>` : ''}
+    <p class="login-status ${failed ? 'bad' : ''}" id="loginStatus" role="status" aria-live="polite">${status}</p>
+    ${failed ? `<button class="btn soft wide" data-action="login-restart">${i('refresh-cw')}دوباره</button>` : ''}`);
+}
+function loginFailed(text) {
+  clearTimeout(loginTimer);
+  writeStore(PENDING_KEY, null);
+  if (sheet().open) renderLogin(null, text + ' دوباره امتحان کن.', true);
+}
+async function pollLogin() {
+  clearTimeout(loginTimer);
+  const pend = readStore(PENDING_KEY);
+  if (!pend || loginBusy) return;
+  if (!(pend.expires > Date.now())) { loginFailed('مهلت ورود تمام شد.'); return; }
+  if (document.visibilityState === 'visible') {
+    loginBusy = true;
+    const res = await fetch(API_BASE + '/api/auth/poll', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: pend.code, secret: pend.secret }) }).catch(() => null);
+    const body = res ? await res.json().catch(() => null) : null;
+    loginBusy = false;
+    if (res?.ok && body?.status === 'approved' && body.token) {
+      writeStore(SESSION_KEY, { token: body.token, user: body.user });
+      writeStore(PENDING_KEY, null);
+      const st = $('#loginStatus');
+      if (st) st.textContent = 'وارد شدی!';
+      location.reload();
+      return;
+    }
+    if (res && [403, 404, 410].includes(res.status)) { loginFailed(res.status === 403 ? 'ورود در ربات رد شد.' : 'مهلت ورود تمام شد.'); return; }
+  }
+  loginTimer = setTimeout(pollLogin, 2000);
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !appSession && readStore(PENDING_KEY)) pollLogin(); });
+
+let installEvent = null;
+addEventListener('beforeinstallprompt', ev => { ev.preventDefault(); installEvent = ev; });
+addEventListener('appinstalled', () => { installEvent = null; });
+const IOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const appUrl = () => location.origin + location.pathname.replace(/index\.html$/, '');
+function installSheet() {
+  if (TG_AUTH) {
+    openSheet('نصب روی صفحه‌ی گوشی', 'BBH Brotherhood بدون باز کردن تلگرام هم باز می‌شود.', `
+      <p class="form-help">از داخل تلگرام نمی‌شود نصبش کرد. صفحه را در ${IOS ? 'Safari' : 'مرورگر'} باز کن و از آن‌جا نصبش کن.</p>
+      <button class="btn primary wide" data-action="open-browser">${i('arrow-up-right')}باز کردن در مرورگر</button>
+      <p class="sheet-foot"><bdi dir="ltr">${e(appUrl())}</bdi></p>`);
+    return;
+  }
+  const steps = IOS
+    ? [`در Safari دکمه‌ی اشتراک‌گذاری ${i('share')} را بزن.`, `«Add to Home Screen» ${i('square-plus')} را انتخاب کن.`, '«Add» را بزن. حالا BBH Brotherhood روی صفحه‌ی گوشی است.']
+    : [`منوی مرورگر ${i('ellipsis-vertical')} را باز کن.`, '«Install app» یا «Add to Home screen» را بزن.', 'تأیید کن. حالا BBH Brotherhood روی صفحه‌ی گوشی است.'];
+  openSheet('نصب روی صفحه‌ی گوشی', 'مثل یک اپ واقعی، با یک لمس.', `
+    ${installEvent ? `<button class="btn primary wide" data-action="install-now">${i('arrow-down-to-line')}نصب BBH Brotherhood</button><p class="sheet-foot">یا دستی:</p>` : ''}
+    <ol class="login-steps">${steps.map(t => `<li>${t}</li>`).join('')}</ol>
+    ${IOS ? '<p class="sheet-foot">در iPhone نصب فقط از Safari شدنی است.</p>' : ''}
+    ${SIGNED_IN ? '' : '<p class="form-help">بعد از نصب، اپ را باز کن و یک بار با تلگرام وارد شو.</p>'}`);
+}
+async function promptInstall() {
+  if (!installEvent) return;
+  installEvent.prompt();
+  const choice = await installEvent.userChoice.catch(() => null);
+  installEvent = null;
+  if (choice?.outcome === 'accepted') { closeSheet(); showToast('BBH Brotherhood نصب شد.'); }
+}
+/* ---------------------------------------------------------- notifications (home-screen app) */
+/* Web Push: the phone gives us a subscription, the server (bot/push.py) sends to it. iPhones
+   only allow this for the installed app (iOS 16.4+), so Safari tabs are asked to install first.
+   Inside Telegram the bot already messages people, so this stays off there. */
+const PUSH_DISMISS_KEY = 'azizam-push-dismissed';
+const PUSH_OK = !TG_AUTH && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let pushState = 'unknown';   // on | off | denied | needs-install | unsupported
+const b64ToBytes = str => Uint8Array.from(atob((str + '='.repeat((4 - str.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+async function pushSubscription() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+async function readPushState() {
+  if (TG_AUTH) pushState = 'unsupported';
+  else if (!PUSH_OK) pushState = IOS && !STANDALONE ? 'needs-install' : 'unsupported';
+  else if (Notification.permission === 'denied') pushState = 'denied';
+  else {
+    const sub = await pushSubscription().catch(() => null);
+    pushState = sub && Notification.permission === 'granted' ? 'on' : 'off';
+    if (sub && SIGNED_IN) post('/api/push/subscribe', { subscription: sub.toJSON() });   // keep it filed under this account
+  }
+  return pushState;
+}
+async function enablePush() {
+  if (!SIGNED_IN) { loginSheet(); return; }
+  if (pushState === 'needs-install') { installSheet(); return; }
+  if (!PUSH_OK) { showToast('این مرورگر اعلان را پشتیبانی نمی‌کند.', 'warn'); return; }
+  const perm = await Notification.requestPermission();   // first thing in the tap, as browsers require
+  if (perm !== 'granted') {
+    pushState = perm === 'denied' ? 'denied' : 'off';
+    showToast(perm === 'denied' ? 'اعلان‌ها در تنظیمات گوشی بسته است.' : 'اعلان روشن نشد.', 'warn');
+    render();
+    return;
+  }
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const key = await fetch(API_BASE + '/api/push/key').then(r => r.json());
+    const sub = await reg.pushManager.getSubscription()
+      || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key.publicKey) });
+    const { status } = await post('/api/push/subscribe', { subscription: sub.toJSON() });
+    if (status !== 200) throw new Error('not saved');
+    pushState = 'on';
+    haptic('medium');
+    showToast('اعلان‌ها روشن شد.');
+    post('/api/push/test');
+  } catch (_) {
+    showToast('اعلان روشن نشد — دوباره امتحان کن.', 'bad');
+  }
+  render();
+}
+async function disablePush() {
+  const sub = await pushSubscription().catch(() => null);
+  if (sub) {
+    await post('/api/push/unsubscribe', { endpoint: sub.endpoint });
+    await sub.unsubscribe().catch(() => null);
+  }
+  pushState = 'off';
+  showToast('اعلان‌ها خاموش شد.');
+  render();
+}
+function pushRow() {
+  if (TG_AUTH || !SIGNED_IN && pushState !== 'needs-install' || pushState === 'unsupported' || pushState === 'unknown') return '';
+  const value = { on: 'روشن', off: 'خاموش', denied: 'در تنظیمات گوشی بسته است', 'needs-install': 'اول نصبش کن' }[pushState];
+  return `<button class="settings-row" data-action="push-toggle">${i('bell')}<span>اعلان‌ها</span><small class="row-value ${pushState === 'on' ? 'on' : ''}">${value}</small>${i('chevron-left')}</button>`;
+}
+function pushPrompt() {
+  if (TG_AUTH || !SIGNED_IN || state.mode !== 'live' || (pushState !== 'off' && pushState !== 'needs-install')) return '';
+  try { if (localStorage.getItem(PUSH_DISMISS_KEY)) return ''; } catch (_) { /* ok */ }
+  const install = pushState === 'needs-install';
+  return `<div class="push-prompt"><span class="todo-ico blue">${i('bell')}</span><span class="todo-text"><strong>خبردار شو</strong><small>${install ? 'برای اعلان پرونده و خبر تازه، اول اپ را روی صفحه‌ی گوشی نصب کن.' : 'پرونده یا خبر تازه آمد، همان لحظه می‌فهمی.'}</small></span><button class="btn primary push-go" data-action="push-toggle">${install ? 'نصب' : 'روشن کن'}</button><button class="icon-btn push-later" data-action="push-dismiss" aria-label="بعداً">${i('x')}</button></div>`;
+}
+
+function registerWorker() {
+  // Offline shell for the installed app. Not inside Telegram, where the Mini App stays as it was.
+  if (TG_AUTH || !('serviceWorker' in navigator)) return;
+  navigator.serviceWorker.register('sw.js').catch(() => { /* offline support is optional */ });
+}
+
 function newCaseSheet() {
   requireMember(() => {
     const busy = new Set(state.cases.map(c => c.target_id));
     const options = MEMBERS.filter(m => m.id !== ME_ID && !busy.has(m.id));
-    openSheet('پرونده‌ی جدید', 'پنج دقیقه برای تصمیم جمع.', `<form id="caseForm">
+    openSheet('پرونده‌ی جدید', 'جمع تصمیم می‌گیرد؛ زمانش با تو.', `<form id="caseForm">
       <div class="field"><label for="caseTarget">پرونده درباره‌ی کیست؟</label><select id="caseTarget" name="target" required><option value="">یک عضو انتخاب کن</option>${options.map(m => `<option value="${m.id}">${e(m.name)}</option>`).join('')}</select></div>
       <div class="field"><label for="caseReason">چه اتفاقی افتاده؟ <span class="optional">اختیاری</span></label><textarea id="caseReason" name="reason" maxlength="500" rows="4" placeholder="دلیل را بنویس تا بقیه تصمیم بگیرند."></textarea></div>
+      <fieldset class="field length-field"><legend>رأی‌گیری چقدر باز باشد؟</legend><div class="length-chips">${CASE_LENGTHS.map(([m, label], k) => `<label class="length-chip"><input type="radio" name="minutes" value="${m}" ${k === 0 ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div></fieldset>
       <button class="btn primary wide" type="submit">${i('scale')}ثبت و شروع رأی‌گیری</button>
       <p class="sheet-foot">رأی بیشتر یا مساوی برای استرایک = ۳ امتیاز منفی. بخشش = یک استرایک قبلی پاک می‌شود. بدون رأی = بدون تغییر.</p></form>`);
   });
@@ -431,10 +760,11 @@ function memberSheet(id) {
   if (!m) return;
   const own = m.id === ME_ID, s = summarize(m);
   const mine = state.ratings.myRatings?.[m.id] || {}, avg = state.ratings.averages?.[m.id] || {};
-  const STATS = [['iq', 'هوش'], ['comedy', 'طنز'], ['simp', 'سیمپ'], ['retardness', 'ریتاردنس']];
+  const STATS = STAT_DEFS;
   openSheet('کارت عضو', '', `<div class="member-summary">${avatarHtml(m.name, m.id, 64, 'lg')}<div><h3>${e(m.name)}</h3>${m.username ? `<p><bdi>@${e(m.username)}</bdi></p>` : ''}</div></div>
     ${m.ability ? `<p class="form-help">${e(m.ability)}</p>` : ''}
     <div class="member-metrics"><div><strong>${signed(s.final)}</strong><small>امتیاز</small></div><div><strong>${signed(s.plus)}</strong><small>امتیاز مثبت</small></div><div><strong>${toFa(s.strikesLeft)}</strong><small>استرایک</small></div></div>
+    ${statBars(m)}
     ${own ? `<button class="btn soft wide" data-go="me">پروفایل من</button>` : state.mode === 'live' ? `<button class="btn primary wide" data-action="give-plus" data-id="${m.id}">${i('sparkles')}امتیاز برای کار خوب</button>` : ''}
     ${!own && state.mode === 'live' && state.me ? `<details class="rating-details"><summary>نظرت درباره‌ی آمار ${i('chevron-down')}</summary><form id="ratingForm" data-member="${m.id}">
       ${STATS.map(([k, label]) => `<div class="rate-row"><label for="rate-${k}">${label}</label><input type="range" id="rate-${k}" name="${k}" min="0" max="100" value="${mine[k] ?? Math.round(avg[k]?.avg ?? m.ratingAvg?.[k] ?? 50)}"><output id="out-${k}">${toFa(mine[k] ?? Math.round(avg[k]?.avg ?? m.ratingAvg?.[k] ?? 50))}</output></div>`).join('')}
@@ -447,7 +777,8 @@ function rulesSheet() {
     <li>اخطار ۱ امتیاز منفی، استرایک ۳ امتیاز منفی، امتیاز مثبت ۱ امتیاز.</li>
     <li>هر ۵ امتیاز مثبت یک استرایک را پاک می‌کند؛ بعد هر ۳ امتیاز مثبت یک اخطار.</li>
     <li>با ۳ استرایک باقی‌مانده: یک روز میوت. با ۵ استرایک: اخراج از گروه.</li>
-    <li>هر عضو می‌تواند پرونده باز کند؛ رأی‌گیری ۵ دقیقه است و تا پایانش می‌شود رأی را عوض کرد.</li>
+    <li>هر عضو می‌تواند پرونده باز کند و زمان رأی‌گیری را انتخاب کند (۵ دقیقه تا ۱ روز)؛ تا پایانش می‌شود رأی را عوض کرد.</li>
+    <li>از تاریخچه می‌شود برای هر استرایک «درخواست تجدیدنظر» داد؛ اگر «پاک شود» بیشتر از «بماند» شود، همان استرایک برداشته می‌شود. هر پرونده یک بار.</li>
     <li>کسی که پرونده درباره‌ی اوست رأی نمی‌دهد. استرایک بیشتر یا مساوی = استرایک؛ بخشش بیشتر = یک استرایک قبلی پاک می‌شود؛ بدون رأی = بدون تغییر.</li>
     <li>هر عضو روزی یک امتیاز مثبت با دلیل می‌تواند بدهد، و به هر نفر هفته‌ای یک بار.</li>
     <li>امتیاز لیگ ماهانه جداست و روی این امتیازها اثری ندارد.</li></ul>`);
@@ -457,7 +788,7 @@ function menuSheet() {
   const row = (attr, icon, title, tone) => `<button class="menu-row" ${attr}><span class="menu-ic ${tone}">${i(icon)}</span><span class="menu-text">${title}</span>${i('chevron-left')}</button>`;
   openSheet('منو', '', `${state.me ? `<button class="menu-person" data-go="me">${avatarHtml(state.me.name, state.me.id, 46)}<span><strong>${e(state.me.name)}</strong><small>پروفایل و امتیازها</small></span>${i('chevron-left')}</button>` : ''}
     <div class="menu-list">${row('data-action="new-case"', 'scale', 'پرونده‌ی جدید', 'red')}${row('data-action="give-plus"', 'sparkles', 'امتیاز مثبت', 'green')}${row('data-action="write-news"', 'newspaper', 'نوشتن خبر', 'blue')}
-    <hr>${row('data-go="rankings"', 'trophy', 'رتبه‌بندی', 'yellow')}${row('data-go="news"', 'newspaper', 'خبرها', 'blue')}${row('data-action="history"', 'clock-3', 'تاریخچه‌ی پرونده‌ها', 'orange')}${row('data-action="rules"', 'shield-check', 'قانون‌ها', 'teal')}${row('data-action="theme"', theme() === 'dark' ? 'sun' : 'moon', theme() === 'dark' ? 'حالت روشن' : 'حالت تیره', 'pink')}</div>`);
+    <hr>${row('data-go="rankings"', 'trophy', 'رتبه‌بندی', 'yellow')}${row('data-go="news"', 'newspaper', 'خبرها', 'blue')}${row('data-action="history"', 'clock-3', 'تاریخچه‌ی پرونده‌ها', 'orange')}${row('data-action="rules"', 'shield-check', 'قانون‌ها', 'teal')}${row('data-action="theme"', theme() === 'dark' ? 'sun' : 'moon', theme() === 'dark' ? 'حالت روشن' : 'حالت تیره', 'pink')}${STANDALONE ? '' : row('data-action="install"', 'arrow-down-to-line', 'نصب روی صفحه‌ی گوشی', 'green')}</div>`);
 }
 
 function confirmSheet(title, text, action, id, label) {
@@ -508,7 +839,7 @@ async function act(path, payload, okText, after) {
 
 document.addEventListener('click', async ev => {
   const go = ev.target.closest('[data-go]');
-  if (go) { if (sheet().open) sheet().close(); haptic('light'); showScreen(go.dataset.go); return; }
+  if (go) { haptic('light'); showScreen(go.dataset.go); return; }
   const nav = ev.target.closest('.nav-btn');
   if (nav) { haptic('light'); showScreen(nav.dataset.screen); return; }
   const el = ev.target.closest('[data-action]');
@@ -518,13 +849,29 @@ document.addEventListener('click', async ev => {
   if (a === 'menu') menuSheet();
   if (a === 'retry') refresh();
   if (a === 'register') registerSheet();
+  if (a === 'login') loginSheet();
+  if (a === 'login-restart') { writeStore(PENDING_KEY, null); loginSheet(); }
+  if (a === 'install') installSheet();
+  if (a === 'install-now') promptInstall();
+  if (a === 'open-browser') { try { tg.openLink(appUrl()); } catch (_) { location.href = appUrl(); } }
+  if (a === 'logout') confirmSheet('خروج از حساب', 'از حساب تلگرامت در این گوشی خارج شوی؟ برای ورود دوباره باید در ربات تأیید کنی.', 'confirm-logout', '', 'خروج');
+  if (a === 'confirm-logout') { await fetch(API_BASE + '/api/auth/logout', { method: 'POST', headers: authHeaders() }).catch(() => null); writeStore(SESSION_KEY, null); location.reload(); }
   if (a === 'new-case') newCaseSheet();
   if (a === 'give-plus') plusSheet(Number(el.dataset.id) || null);
   if (a === 'write-news') newsSheet();
   if (a === 'edit-ability') abilitySheet();
   if (a === 'rules') rulesSheet();
   if (a === 'member') memberSheet(Number(el.dataset.id));
-  if (a === 'history') { if (sheet().open) sheet().close(); state.caseView = 'history'; showScreen('cases'); }
+  if (a === 'history') { state.caseView = 'history'; showScreen('cases'); }
+  if (a === 'back') history.back();
+  if (a === 'appeal') appealSheet(Number(el.dataset.case));
+  if (a === 'push-toggle') {
+    if (pushState === 'on') confirmSheet('خاموش کردن اعلان‌ها', 'دیگر خبر پرونده‌ها و خبرهای تازه روی این گوشی نمی‌آید.', 'push-off', '', 'خاموش کن');
+    else if (pushState === 'denied') showToast('از تنظیمات گوشی، اعلان‌های این اپ را باز کن.', 'warn');
+    else enablePush();
+  }
+  if (a === 'push-off') { closeSheet(); disablePush(); }
+  if (a === 'push-dismiss') { try { localStorage.setItem(PUSH_DISMISS_KEY, '1'); } catch (_) { /* ok */ } render(); }
   if (a === 'case-view') { state.caseView = el.dataset.view; render(); }
   if (a === 'react-picker') { const id = Number(el.dataset.news); state.picker = state.picker === id ? null : id; render(); }
   if (a === 'react') {
@@ -544,13 +891,14 @@ document.addEventListener('click', async ev => {
         const chip = $(`.react[data-news="${id}"][data-r="${key}"]`);
         chip?.classList.add(key === 'lame' ? 'wobble' : 'popped');
         if (key === 'lame') showToast('تافهههه!', 'warn');
+        if (key === 'halal') { showToast('حلال اولسون!'); burst(chip, ['#58cc02', '#ffc800', '#1cb0f6']); }
       }
       const { status, body } = await post('/api/news/react', { news_id: id, reaction: key });
       if (status === 200 && body?.ok) { n.reactions = body.reactions; n.myReactions = body.myReactions; }
       else { Object.assign(n, before); render(); showToast(errText(body, status), 'bad'); }
     });
   }
-  if (a === 'theme') { try { localStorage.setItem(THEME_KEY, theme() === 'dark' ? 'light' : 'dark'); } catch (_) { /* ok */ } applyTheme(); if (sheet().open) sheet().close(); render(); }
+  if (a === 'theme') { try { localStorage.setItem(THEME_KEY, theme() === 'dark' ? 'light' : 'dark'); } catch (_) { /* ok */ } applyTheme(); closeSheet(); render(); }
   if (a === 'vote') {
     requireMember(async () => {
       const choice = el.closest('[data-choice]').dataset.choice;
@@ -592,8 +940,16 @@ document.addEventListener('submit', async ev => {
     if (form.id === 'caseForm') {
       const target = Number(v.target);
       if (!target) { showToast('یک عضو انتخاب کن.', 'bad'); return; }
-      const res = await act('/api/strike-vote-start', { target_id: target, reason: (v.reason || '').trim() }, 'پرونده ثبت شد؛ رأی‌گیری ۵ دقیقه باز است.');
+      const minutes = Number(v.minutes) || 5;
+      const lengthLabel = (CASE_LENGTHS.find(([m]) => m === minutes) || CASE_LENGTHS[0])[1];
+      const res = await act('/api/strike-vote-start', { target_id: target, reason: (v.reason || '').trim(), minutes }, `پرونده ثبت شد؛ رأی‌گیری ${lengthLabel} باز است.`);
       if (res) { closeSheet(); state.caseView = 'open'; showScreen('cases'); burst(null, ['#ff9600', '#ff4b4b', '#ffc800']); }
+    }
+    if (form.id === 'appealForm') {
+      const minutes = Number(v.minutes) || 5;
+      const lengthLabel = (CASE_LENGTHS.find(([m]) => m === minutes) || CASE_LENGTHS[0])[1];
+      const res = await act('/api/strike-appeal', { case_id: Number(form.dataset.case), reason: (v.reason || '').trim(), minutes }, `تجدیدنظر شروع شد؛ رأی‌گیری ${lengthLabel} باز است.`);
+      if (res) { closeSheet(); state.caseView = 'open'; showScreen('cases'); }
     }
     if (form.id === 'plusForm') {
       const target = Number(v.target);
@@ -626,23 +982,136 @@ document.addEventListener('submit', async ev => {
   }
 });
 
-sheet().addEventListener('close', () => { document.body.style.overflow = ''; });
+sheet().addEventListener('close', () => {
+  document.body.style.overflow = '';
+  if (!sheet().open && history.state?.sheet) popSheetEntry();   // closed without us: drop its history entry
+  syncBackButton();
+});
+sheet().addEventListener('cancel', ev => { ev.preventDefault(); closeSheet(); });   // Esc: animate like a swipe
 sheet().addEventListener('click', ev => {
   if (ev.target !== sheet()) return;
   const r = sheet().getBoundingClientRect();
   if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) closeSheet();
 });
 
+/* ---------------------------------------------------------- app shell gestures */
+function setupShell() {
+  // Header hairline only once content scrolls under it.
+  const header = $('.app-header');
+  let ticking = false;
+  addEventListener('scroll', () => {
+    if (ticking) return;
+    ticking = true;
+    requestAnimationFrame(() => { header.classList.toggle('scrolled', window.scrollY > 4); ticking = false; });
+  }, { passive: true });
+
+  if (!TG_AUTH) setupPullToRefresh();   // inside Telegram, swiping down belongs to Telegram
+  setupSheetDrag();
+}
+
+/* Pull down at the top of a screen to refresh. The indicator follows the finger with friction,
+   turns blue when letting go will refresh, and spins fast while loading. */
+function setupPullToRefresh() {
+  const ptr = document.createElement('div');
+  ptr.className = 'ptr';
+  ptr.setAttribute('aria-hidden', 'true');
+  ptr.innerHTML = i('refresh-cw');
+  document.body.append(ptr);
+  const MAX = 96, TRIGGER = 62;
+  let start = null, pull = 0, busy = false;
+  const place = (y, spin = 0) => { ptr.style.transform = `translate(-50%, ${y - 56}px) rotate(${spin}deg)`; };
+  addEventListener('touchstart', ev => {
+    if (busy || window.scrollY > 0 || sheet().open || ev.touches.length > 1 || document.querySelector('.lg-intro')) return;
+    start = { x: ev.touches[0].clientX, y: ev.touches[0].clientY, decided: false };
+    pull = 0;
+  }, { passive: true });
+  addEventListener('touchmove', ev => {
+    if (!start) return;
+    const dx = ev.touches[0].clientX - start.x, dy = ev.touches[0].clientY - start.y;
+    if (!start.decided) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      if (dy <= 0 || Math.abs(dx) > dy || window.scrollY > 0) { start = null; return; }   // a scroll or a sideways swipe
+      start.decided = true;
+      ptr.classList.add('pulling');
+    }
+    pull = MAX * (1 - Math.exp(-Math.max(0, dy) / 170));   // friction: never a hard stop
+    place(pull, pull * 3.2);
+    ptr.style.opacity = String(Math.min(1, pull / TRIGGER));
+    ptr.classList.toggle('ready', pull >= TRIGGER);
+  }, { passive: true });
+  const end = async () => {
+    if (!start) return;
+    const go = start.decided && pull >= TRIGGER;
+    start = null;
+    ptr.classList.remove('pulling', 'ready');
+    if (!go) { place(0); ptr.style.opacity = '0'; return; }
+    busy = true;
+    haptic('medium');
+    place(TRIGGER);
+    ptr.classList.add('spinning');
+    await Promise.all([refresh(), new Promise(r => setTimeout(r, 450))]);   // long enough to read as "done"
+    ptr.classList.remove('spinning');
+    place(0);
+    ptr.style.opacity = '0';
+    busy = false;
+  };
+  addEventListener('touchend', end, { passive: true });
+  addEventListener('touchcancel', end, { passive: true });
+}
+
+/* Drag a sheet down by its handle or title. It follows the finger, resists being pulled up,
+   and closes on a long drag or a quick flick; otherwise it springs back. */
+function setupSheetDrag() {
+  const el = sheet();
+  let drag = null;
+  el.addEventListener('pointerdown', ev => {
+    if (!ev.target.closest('.sheet-grab, .sheet-heading') || ev.target.closest('button, a, input, select, textarea')) return;
+    if (el.scrollTop > 0 || el.dataset.closing || ev.button > 0) return;
+    drag = { id: ev.pointerId, y: ev.clientY, t: performance.now(), dy: 0, last: [] };
+    el.setPointerCapture(ev.pointerId);
+  });
+  el.addEventListener('pointermove', ev => {
+    if (!drag || ev.pointerId !== drag.id) return;
+    const raw = ev.clientY - drag.y;
+    drag.dy = raw >= 0 ? raw : -Math.sqrt(-raw) * 2;
+    drag.last.push([performance.now(), raw]);
+    if (drag.last.length > 5) drag.last.shift();
+    el.style.transform = `translateY(${drag.dy}px)`;
+  });
+  const release = ev => {
+    if (!drag || ev.pointerId !== drag.id) return;
+    const { dy, last } = drag;
+    drag = null;
+    const [t0, y0] = last[0] || [0, 0], [t1, y1] = last[last.length - 1] || [1, 0];
+    const velocity = (y1 - y0) / Math.max(1, t1 - t0);   // px/ms over the last few moves
+    if (dy > 120 || (dy > 24 && velocity > 0.45)) { el.dataset.dragY = String(dy); haptic('light'); closeSheet(); return; }
+    el.style.transform = '';
+    if (dy) el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }], { duration: 320, easing: 'cubic-bezier(.32,.72,0,1)' });
+  };
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointercancel', release);
+}
+
 /* ---------------------------------------------------------- start */
 async function init() {
   try { tg?.ready?.(); tg?.expand?.(); } catch (_) { /* ok */ }
   applyTheme();
-  $('#brandIcon').innerHTML = i('gavel');
+  $('#brandIcon').innerHTML = '<img src="assets/app-icons/logo-96.png" alt="" width="42" height="42" decoding="async">';
   $('#menuChevron').innerHTML = i('chevron-down');
   $$('[data-icon]').forEach(el => { el.innerHTML = i(el.dataset.icon); });
+  history.replaceState({ screen: 'home' }, '');
+  try { tg?.BackButton?.onClick?.(() => history.back()); } catch (_) { /* ok */ }
   render();
+  setupShell();
+  registerWorker();
+  if (!TG_AUTH && !appSession && readStore(PENDING_KEY)) loginSheet();   // came back from Telegram
+  navigator.serviceWorker?.addEventListener('message', ev => { if (ev.data?.type === 'open-screen') showScreen(ev.data.screen); });
   await loadAll();
   render();
+  $('#content').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
+  const wanted = new URLSearchParams(location.search).get('screen');   // opened from a notification
+  if (wanted) { history.replaceState({ screen: 'home' }, '', location.pathname); if (TITLES[wanted] && wanted !== 'home') showScreen(wanted); }
+  readPushState().then(() => { if (state.screen === 'home' || state.screen === 'me') render(); });
   setInterval(() => { if (document.visibilityState === 'visible' && state.mode === 'live' && !sheet().open) refresh(); }, 60000);
 }
 document.addEventListener('DOMContentLoaded', init);

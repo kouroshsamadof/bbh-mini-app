@@ -1,7 +1,7 @@
 """Reactions on news posts. A member can toggle any of the fixed reactions on a post."""
 from datetime import datetime, timezone
 
-REACTIONS = ["fire", "laugh", "heart", "clap", "skull", "lame"]   # lame = «تافهههه»
+REACTIONS = ["fire", "laugh", "heart", "clap", "skull", "lame", "halal"]   # lame = «تافهههه», halal = «حلال اولسون»
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS news_reactions (

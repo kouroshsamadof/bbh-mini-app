@@ -32,6 +32,8 @@ import ftext
 import scoring
 import strike_cases
 import bot_league
+import push
+import web_auth
 
 from telegram.request import HTTPXRequest
 
@@ -257,8 +259,66 @@ def main_menu_keyboard(master: bool) -> InlineKeyboardMarkup:
 
 # ---------------------------------------------------------------- /start، /id، /menu
 
+_web_auth_conn = None
+
+
+def web_auth_conn():
+    """Own connection to the shared DB for home-screen app sign-ins (the API polls the same tables)."""
+    global _web_auth_conn
+    if _web_auth_conn is None:
+        import sqlite3
+        _web_auth_conn = sqlite3.connect(config.DB_PATH, check_same_thread=False)
+        _web_auth_conn.execute("PRAGMA busy_timeout=5000")
+        web_auth.ensure_schema(_web_auth_conn)
+    return _web_auth_conn
+
+
+WEB_LOGIN_EXPIRED = "⌛ این لینک ورود منقضی شده یا قبلاً استفاده شده.\nدر اپ عزیزم دوباره روی «ورود با تلگرام» بزن."
+
+
+async def web_login_prompt(update: Update, code: str):
+    if not web_auth.pending(web_auth_conn(), code):
+        await update.effective_message.reply_text(WEB_LOGIN_EXPIRED)
+        return
+    text = (
+        "🔐 ورود به اپ عزیزم روی گوشی\n\n"
+        "یک دستگاه می‌خواهد با حساب تلگرام تو وارد اپ عزیزم شود.\n"
+        "فقط اگر همین الان خودت در اپ روی «ورود با تلگرام» زدی، تأیید کن.\n"
+        "اگر کسی این لینک را برایت فرستاده، تأیید نکن.\n\n"
+        f"⏳ این درخواست {ftext.fa_digits(web_auth.LOGIN_MINUTES)} دقیقه اعتبار دارد."
+    )
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ آره، خودم بودم — وارد شو", callback_data=f"weblogin:ok:{code}")],
+        [InlineKeyboardButton("✖️ نه، من نبودم", callback_data=f"weblogin:no:{code}")],
+    ])
+    await update.effective_message.reply_text(text, reply_markup=kb)
+
+
+async def web_login_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    _, choice, code = query.data.split(":", 2)
+    approve = choice == "ok"
+    ok = web_auth.answer(web_auth_conn(), code, query.from_user, approve)
+    await query.answer()
+    if not ok:
+        text = WEB_LOGIN_EXPIRED
+    elif approve:
+        text = "✅ وارد شدی!\nحالا برگرد به اپ عزیزم؛ چند ثانیه‌ی دیگر خودش باز می‌شود."
+    else:
+        text = "🚫 درخواست رد شد و کسی وارد نشد."
+    try:
+        await query.edit_message_text(text)
+    except BadRequest:
+        pass
+
+
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
+    arg = context.args[0] if context.args else ""
+    if arg.startswith(web_auth.CODE_PREFIX):
+        if update.effective_chat and update.effective_chat.type == "private":
+            await web_login_prompt(update, arg[len(web_auth.CODE_PREFIX):])
+        return
     admin = await is_admin(update, context)
     text = (
         "به اعضای برادری BBH خوش آمدید 👋\n\n"
@@ -1252,7 +1312,7 @@ def strike_vote_view(j, strikes: int, clears: int, voters: int) -> str:
     )
     lines.append(f"👥 رأی‌دهندگان: {ftext.fa_digits(voters)} نفر")
     lines.append("")
-    lines.append(f"🟦 رأی‌گیری باز است ({ftext.fa_digits(STRIKE_VOTE_MINUTES)} دقیقه)")
+    lines.append("🟦 رأی‌گیری باز است")   # length varies: cases from the app choose 5 min to 1 day
     lines.append(timing)
     lines.append("(خودِ فرد نمی‌تواند رأی دهد؛ رأی تا بسته شدن قابل تغییر است.)")
     return "\n".join(lines)
@@ -1325,8 +1385,10 @@ async def finalize_strike_vote(context: ContextTypes.DEFAULT_TYPE, vid: int):
         return
     j, winner = result["case"], result["winner"]
     strikes, clears, voters = result["strikes"], result["clears"], result["voters"]
-    # Mini App cases have no Telegram message/chat to edit or punish in.
+    # Mini App cases have no Telegram message/chat to edit or punish in; phones with the
+    # home-screen app get the result as a notification instead.
     if not j["chat_id"]:
+        push.notify_case_result(config.DB_PATH, db._conn, db._lock, result)
         return
     votes_line = f"🔴 {ftext.fa_digits(strikes)} — 🟢 {ftext.fa_digits(clears)}   (👥 {ftext.fa_digits(voters)} رأی‌دهنده)"
     target = Target(j["target_id"], j["target_name"], None, [])
@@ -1525,6 +1587,7 @@ def main() -> None:
     app.add_handler(CallbackQueryHandler(strike_vote_callback, pattern=r"^jvote:(strike|clear|close):\d+$"))
     app.add_handler(CallbackQueryHandler(menu_callback, pattern=r"^menu:(close|back|all|news|ranking(:points|:stats)?|stats(:all:\d+)?)$"))
     app.add_handler(CallbackQueryHandler(ability_entry, pattern="^ability:prompt$"))
+    app.add_handler(CallbackQueryHandler(web_login_callback, pattern=web_auth.CALLBACK_RE))
 
     app.add_error_handler(error_handler)
     logger.info("ربات در حال اجراست… (برای خروج: Ctrl+C)")

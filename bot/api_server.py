@@ -11,6 +11,12 @@ Endpoints:
   GET  /api/me           → اطلاعات کاربر فعلی
   GET  /api/news         → خبر روز فعال
   GET  /api/strike-votes → رأی‌گیری‌های استرایک فعال
+  POST /api/strike-appeal → رأی‌گیری برای پاک کردن استرایکِ یک پرونده‌ی تمام‌شده (تجدیدنظر)
+  POST /api/auth/start   → ورود نسخه‌ی خانه (بیرون از تلگرام): کد + لینک ربات
+  POST /api/auth/poll    → پس از تأیید در ربات، توکن نشست می‌دهد
+  POST /api/auth/logout  → خروج و باطل کردن توکن
+
+احراز: هدر X-Init-Data (داخل تلگرام) یا Authorization: Bearer <token> (اپ روی صفحه‌ی خانه).
 """
 import hashlib
 import hmac
@@ -22,7 +28,7 @@ import sqlite3
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import parse_qsl
 
 from dotenv import load_dotenv
@@ -34,8 +40,10 @@ import kudos
 import league
 import reactions
 import scoring
+import push
 import strike_cases
 import uuid
+import web_auth
 
 logging.basicConfig(
     format="%(asctime)s — %(levelname)s — %(message)s",
@@ -170,6 +178,9 @@ def _get_conn():
             _conn.row_factory = sqlite3.Row
             _conn.execute("PRAGMA busy_timeout=5000")
             _migrate_news_schema(_conn)
+            web_auth.ensure_schema(_conn)
+            strike_cases.ensure_schema(_conn)
+            push.ensure_schema(_conn)
     return _conn
 
 
@@ -189,6 +200,11 @@ def _react_conn():
 
 def _is_member(user_id):
     return _get_conn().execute("SELECT 1 FROM members WHERE user_id = ?", (user_id,)).fetchone() is not None
+
+
+def _member_name(user_id):
+    row = _get_conn().execute("SELECT full_name FROM members WHERE user_id = ?", (user_id,)).fetchone()
+    return row["full_name"] if row else None
 
 
 def _can_create_case(user):
@@ -245,6 +261,22 @@ def _require_user(init_data: str):
         "last_name": u.get("last_name") or "",
         "username": (u.get("username") or "").lower() or None,
     }
+
+
+def _bearer(headers):
+    raw = (headers.get("Authorization") or "").strip()
+    return raw[7:].strip() if raw[:7].lower() == "bearer " else ""
+
+
+def _request_user(headers):
+    """Telegram initData inside Telegram, otherwise a home-screen app session token."""
+    if headers.get("X-Init-Data"):
+        return _require_user(headers.get("X-Init-Data"))
+    token = _bearer(headers)
+    if not token:
+        return None
+    with _lock:
+        return web_auth.session_user(_get_conn(), token)
 
 
 # -------------------------------------------------- کوئری‌های دیتابیس
@@ -344,7 +376,7 @@ def get_strike_votes(chat_id: int | None = None, user_id=None, history=False):
         due = _get_conn().execute("SELECT id, closes_at FROM strike_votes WHERE chat_id = 0 AND status = 'open'").fetchall()
         for case in due:
             if strike_cases.parse_time(case["closes_at"]) <= strike_cases.utc_now():
-                strike_cases.finish_case(_get_conn(), case["id"])
+                push.notify_case_result(DB_PATH, _get_conn(), _lock, strike_cases.finish_case(_get_conn(), case["id"]))
     status = "closed" if history else "open"
     if chat_id is not None:
         rows = _get_conn().execute(
@@ -433,7 +465,7 @@ def _cors_headers():
     return [
         ("Access-Control-Allow-Origin", ORIGIN_ALLOWED),
         ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
-        ("Access-Control-Allow-Headers", "Content-Type, X-Init-Data"),
+        ("Access-Control-Allow-Headers", "Content-Type, X-Init-Data, Authorization"),
         ("Access-Control-Max-Age", "3600"),
         ("Vary", "Origin"),
     ]
@@ -466,8 +498,15 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/health":
             self._send_json(200, {"ok": True, "service": "bbh-mini-api", "time": _now()})
             return
+        if path == "/api/push/key":
+            try:
+                self._send_json(200, {"publicKey": push.public_key(DB_PATH)})
+            except Exception:
+                logger.exception("push key unavailable")
+                self._send_json(503, {"error": "push unavailable"})
+            return
         if path == "/api/me":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -477,14 +516,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"user": user, "member": dict(m) if m else None, "isAdmin": _is_master(user["id"], user.get("username")), "canCreateCase": _can_create_case(user)})
             return
         if path == "/api/state":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
             self._send_json(200, {"members": build_state(), "serverTime": _now()})
             return
         if path == "/api/news":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -499,7 +538,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"news": news, "reactionKeys": reactions.REACTIONS})
             return
         if path == "/api/strike-votes":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -509,7 +548,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"votes": votes, "history": get_strike_votes(chat_id, user["id"], history=True), "serverTime": strike_cases.timestamp()})
             return
         if path == "/api/stat-ratings":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -518,7 +557,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"averages": avgs, "myRatings": my_ratings})
             return
         if path == "/api/league":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -532,7 +571,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, state)
             return
         if path == "/api/plus-feed":
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -541,7 +580,7 @@ class Handler(BaseHTTPRequestHandler):
                                   "dailyLimit": kudos.DAILY_LIMIT, "sameTargetDays": kudos.SAME_TARGET_DAYS})
             return
         if path.startswith("/api/league/photo/"):
-            user = _require_user(self.headers.get("X-Init-Data"))
+            user = _request_user(self.headers)
             if not user:
                 self._send_json(401, {"error": "not authorized"})
                 return
@@ -671,9 +710,49 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(error.status, {"error": str(error)})
         return True
 
+    def _auth_post(self, path):
+        """Home-screen app sign-in routes; they run before the normal auth check."""
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if not 0 <= length <= 1024:
+                self._send_json(413, {"error": "request too large"})
+                return
+            data = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(data, dict):
+                raise ValueError("Expected a JSON object")
+        except (ValueError, UnicodeError):
+            self._send_json(400, {"error": "invalid json"})
+            return
+        conn = _get_conn()
+        if path == "/api/auth/start":
+            with _lock:
+                code, secret = web_auth.start(conn)
+            self._send_json(200, {"ok": True, "code": code, "secret": secret,
+                                  "startParam": web_auth.CODE_PREFIX + code,
+                                  "expiresIn": web_auth.LOGIN_MINUTES * 60})
+        elif path == "/api/auth/poll":
+            try:
+                with _lock:
+                    status, result = web_auth.poll(conn, data.get("code"), data.get("secret"))
+            except web_auth.AuthError as error:
+                self._send_json(error.status, {"error": str(error)})
+                return
+            self._send_json(200, {"ok": True, "status": status, **(result or {})})
+        elif path == "/api/auth/logout":
+            token = _bearer(self.headers)
+            if token:
+                with _lock:
+                    web_auth.logout(conn, token)
+            self._send_json(200, {"ok": True})
+        else:
+            self._send_json(404, {"error": "not found"})
+
     def do_POST(self):
         parsed_path, _, query = self.path.partition("?")
-        user = _require_user(self.headers.get("X-Init-Data"))
+        if parsed_path.startswith("/api/auth/"):
+            self._auth_post(parsed_path)
+            return
+        user = _request_user(self.headers)
         if not user:
             self._send_json(401, {"error": "not authorized"})
             return
@@ -731,6 +810,8 @@ class Handler(BaseHTTPRequestHandler):
             except kudos.KudosError as error:
                 self._send_json(error.status, {"error": str(error)})
                 return
+            push.send(DB_PATH, _get_conn(), _lock, "✨ یک امتیاز مثبت گرفتی", f"از {row['full_name']}: {(data.get('reason') or '').strip()[:140]}",
+                      "./?screen=news", f"plus-{pid}", to=[target])
             self._send_json(200, {"ok": True, "id": pid})
             return
 
@@ -774,19 +855,83 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(reason, str) or len(reason.strip()) > 500:
                 self._send_json(400, {"error": "reason must be at most 500 characters"})
                 return
+            minutes = data.get("minutes", 5)
+            if isinstance(minutes, bool) or minutes not in strike_cases.CASE_MINUTES:
+                self._send_json(400, {"error": "invalid duration"})
+                return
             if not _can_create_case(user):
                 self._send_json(403, {"error": "register before creating a case"})
                 return
             get_strike_votes(0, user["id"])
             try:
                 with _lock:
+                    now = strike_cases.utc_now()
                     vid = strike_cases.create_case(
                         _get_conn(), 0, target_id, user["id"],
                         (user["first_name"] + " " + user["last_name"]).strip(), reason.strip() or None,
+                        now=now, closes_at=strike_cases.timestamp(now + timedelta(minutes=minutes)),
                     )
             except strike_cases.CaseError as error:
                 self._send_json(error.status, {"error": str(error), "vid": error.case_id})
                 return
+            push.notify_case_opened(DB_PATH, _get_conn(), _lock, vid, target_id, _member_name(target_id),
+                                    user["id"], (user["first_name"] + " " + user["last_name"]).strip(), reason.strip() or None, minutes)
+            self._send_json(200, {"ok": True, "vid": vid})
+            return
+
+        if parsed_path in ("/api/push/subscribe", "/api/push/unsubscribe", "/api/push/status", "/api/push/test"):
+            conn = _get_conn()
+            sub = data.get("subscription") if parsed_path == "/api/push/subscribe" else None
+            endpoint = (sub or {}).get("endpoint") if isinstance(sub, dict) else data.get("endpoint")
+            try:
+                with _lock:
+                    if parsed_path == "/api/push/subscribe":
+                        push.subscribe(conn, user["id"], sub)
+                    elif parsed_path == "/api/push/unsubscribe":
+                        push.unsubscribe(conn, user["id"], str(endpoint or ""))
+                    elif parsed_path == "/api/push/status":
+                        self._send_json(200, {"ok": True, "subscribed": push.is_subscribed(conn, user["id"], str(endpoint or ""))})
+                        return
+            except push.PushError as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            if parsed_path == "/api/push/test":
+                sent = push.send(DB_PATH, conn, _lock, "🔔 اعلان‌ها روشن است", "از این به بعد پرونده‌ها و خبرهای تازه را همین‌جا می‌بینی.",
+                                 "./", "test", to=[user["id"]])
+                self._send_json(200, {"ok": True, "sent": sent})
+                return
+            self._send_json(200, {"ok": True})
+            return
+
+        if parsed_path == "/api/strike-appeal":
+            case_id, reason, minutes = data.get("case_id"), data.get("reason") or "", data.get("minutes", 5)
+            if not isinstance(case_id, int) or isinstance(case_id, bool) or case_id <= 0:
+                self._send_json(400, {"error": "invalid case"})
+                return
+            if not isinstance(reason, str) or len(reason.strip()) > 500:
+                self._send_json(400, {"error": "reason must be at most 500 characters"})
+                return
+            if isinstance(minutes, bool) or minutes not in strike_cases.CASE_MINUTES:
+                self._send_json(400, {"error": "invalid duration"})
+                return
+            if not _can_create_case(user):
+                self._send_json(403, {"error": "register before creating a case"})
+                return
+            get_strike_votes(0, user["id"])   # settle due cases first
+            try:
+                with _lock:
+                    now = strike_cases.utc_now()
+                    vid = strike_cases.create_appeal(
+                        _get_conn(), case_id, user["id"], (user["first_name"] + " " + user["last_name"]).strip(),
+                        reason.strip() or None, now=now, closes_at=strike_cases.timestamp(now + timedelta(minutes=minutes)),
+                    )
+            except strike_cases.CaseError as error:
+                self._send_json(error.status, {"error": str(error), "vid": error.case_id})
+                return
+            appealed = _get_conn().execute("SELECT target_id FROM strike_votes WHERE id = ?", (vid,)).fetchone()
+            push.notify_case_opened(DB_PATH, _get_conn(), _lock, vid, appealed["target_id"], _member_name(appealed["target_id"]),
+                                    user["id"], (user["first_name"] + " " + user["last_name"]).strip(), reason.strip() or None,
+                                    minutes, appeal_of=case_id)
             self._send_json(200, {"ok": True, "vid": vid})
             return
 
@@ -824,6 +969,7 @@ class Handler(BaseHTTPRequestHandler):
                     self._send_json(409, {"error": "voting is still open"})
                     return
                 result = strike_cases.finish_case(_get_conn(), vid)
+                push.notify_case_result(DB_PATH, _get_conn(), _lock, result)
             self._send_json(200, {"ok": True, "winner": result["winner"] if result else sv["winner"]})
             return
 
@@ -880,6 +1026,8 @@ class Handler(BaseHTTPRequestHandler):
                     (0, user["id"], user["first_name"], content, _now()),
                 )
                 news_id = cur.lastrowid
+            push.send(DB_PATH, _get_conn(), _lock, f"📰 خبر تازه از {user['first_name'] or 'یک عضو'}",
+                      content[:160], "./?screen=news", f"news-{news_id}", exclude={user["id"]})
             self._send_json(200, {"ok": True, "id": news_id})
             return
 

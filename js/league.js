@@ -54,11 +54,11 @@ const lgMeta = key => ((league.data && league.data.habitPool) || []).find(h => h
 const lgEmoji = key => { const m = lgMeta(key); return `<span class="habit-ico c-${m.color}">${i(m.icon)}</span>`; };
 
 async function leagueRequest(path, opts = {}) {
-  if (!IN_TELEGRAM) return { status: 0, body: null };
+  if (!SIGNED_IN) return { status: 0, body: null };
   try {
     const res = await fetch(API_BASE + path, {
       ...opts,
-      headers: { 'X-Init-Data': tg.initData, ...(opts.body && !(opts.body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) },
+      headers: { ...authHeaders(), ...(opts.body && !(opts.body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) },
     });
     let body = null;
     const type = res.headers.get('Content-Type') || '';
@@ -137,8 +137,10 @@ function renderLeague() {
   renderHomeLeague();
   const box = document.getElementById('leagueBox');
   if (!box) return;
-  if (!IN_TELEGRAM) {
-    box.innerHTML = `<div class="card"><div class="empty-state">لیگ فقط داخل تلگرام کار می‌کند.<br/>پنل را از داخل ربات باز کن.</div></div>`;
+  if (!SIGNED_IN) {
+    box.innerHTML = TG_AUTH
+      ? `<div class="card"><div class="empty-state">لیگ فقط داخل تلگرام کار می‌کند.<br/>پنل را از داخل ربات باز کن.</div></div>`
+      : `<div class="card"><div class="empty-state">برای دیدن لیگ، اول با تلگرام وارد شو.<br/><button class="btn primary" data-action="login">${i('send')}ورود با تلگرام</button></div></div>`;
     return;
   }
   const d = league.data;
@@ -351,7 +353,7 @@ function renderHomeLeague() {
   const el = document.getElementById('homeLeague');
   if (!el) return;
   const d = league.data;
-  if (!IN_TELEGRAM || league.available === false || !d || (!d.season && !d.signup)) { el.hidden = true; el.innerHTML = ''; return; }
+  if (!SIGNED_IN || league.available === false || !d || (!d.season && !d.signup)) { el.hidden = true; el.innerHTML = ''; return; }
   el.hidden = false;
   const s = d.season;
   let line = '', habits = '', ring = '';
