@@ -1,0 +1,512 @@
+/* لیگ ماهانهٔ سلامتی — تب «لیگ» در Mini App.
+   همهٔ داده‌ها از /api/league می‌آیند؛ این فایل بعد از app.js بارگذاری می‌شود
+   و از ابزارهای آن (apiCall, showToast, haptic, escapeHtml, toFa, avatarHtml, ME_ID) استفاده می‌کند. */
+'use strict';
+
+const LEAGUE_INTRO_KEY = 'bbh_league_intro_v1';
+const PHOTO_MAX_BYTES = 680 * 1024;
+
+const league = {
+  data: null,          // last /api/league payload
+  available: null,     // null = unknown, false = server has no league yet
+  busy: false,
+  openMember: null,    // user id whose check-ins are expanded in the table
+  photoUrls: {},       // checkinId -> blob URL
+  pendingPhoto: null,  // checkinId waiting for a picked file
+  timer: null,
+};
+
+const lgEsc = s => escapeHtml(s == null ? '' : s);
+const lgSigned = v => (v > 0 ? '+' : v < 0 ? '−' : '') + toFa(Math.abs(v));
+const lgName = id => {
+  const m = (MEMBERS || []).find(x => x.id === id);
+  return m ? m.name : 'عضو پیشین';
+};
+const lgMeta = key => ((league.data && league.data.habitPool) || []).find(h => h.key === key) || { icon: 'check', color: 'green' };
+const lgEmoji = key => { const m = lgMeta(key); return `<span class="habit-ico c-${m.color}">${i(m.icon)}</span>`; };
+
+async function leagueRequest(path, opts = {}) {
+  if (!IN_TELEGRAM) return { status: 0, body: null };
+  try {
+    const res = await fetch(API_BASE + path, {
+      ...opts,
+      headers: { 'X-Init-Data': tg.initData, ...(opts.body && !(opts.body instanceof Blob) ? { 'Content-Type': 'application/json' } : {}), ...(opts.headers || {}) },
+    });
+    let body = null;
+    const type = res.headers.get('Content-Type') || '';
+    if (type.startsWith('application/json')) body = await res.json();
+    else if (res.ok) body = await res.blob();
+    return { status: res.status, body };
+  } catch (e) {
+    return { status: 0, body: null };
+  }
+}
+
+async function loadLeague() {
+  const { status, body } = await leagueRequest('/api/league');
+  if (status === 404) { league.available = false; league.data = null; applyLeagueAvailability(); return false; }
+  if (status !== 200 || !body) return false;
+  league.available = true;
+  // برچسب ماه از سرور با رقم انگلیسی می‌آید («آذر 1405»)
+  for (const part of [body.season, body.recent, body.signup, ...(body.hall || [])]) {
+    if (part && part.label) part.label = toFa(part.label);
+  }
+  league.data = body;
+  applyLeagueAvailability();
+  return true;
+}
+
+/* اگر سرور هنوز لیگ را ندارد (Pages زودتر از سرور منتشر شده)، دکمهٔ لیگ دوباره «آمار» می‌شود. */
+function applyLeagueAvailability() {
+  const btn = document.querySelector('.nav-btn[data-screen="league"]');
+  const homeCard = document.getElementById('homeLeague');
+  if (league.available === false) {
+    if (btn) btn.hidden = true;
+    if (homeCard) homeCard.hidden = true;
+  }
+}
+
+async function leagueAction(path, payload, success) {
+  if (league.busy) return false;
+  league.busy = true;
+  const { status, body } = await leagueRequest(path, { method: 'POST', body: JSON.stringify(payload || {}) });
+  league.busy = false;
+  if (status === 200 && body && body.ok) {
+    if (success) showToast(success);
+    haptic('light');
+    await loadLeague();
+    renderLeague();
+    renderHomeLeague();
+    return body;
+  }
+  showToast('' + leagueErrorText(body && body.error, status));
+  return false;
+}
+
+function leagueErrorText(error, status) {
+  const map = {
+    'sign-up is closed': 'ثبت‌نام این ماه بسته است.',
+    'you are not in this season': 'این ماه عضو لیگ نیستی.',
+    'this habit is not part of the season': 'این عادت جزو عادت‌های این ماه نیست.',
+    'this check-in was voted cap today': 'بچه‌ها این تیک را کپ تشخیص دادند.',
+    'a cap vote is open on this check-in': 'روی این تیک رأی‌گیری کپ باز است.',
+    'no freezes left this season': 'فریزهای این ماهت تمام شده.',
+    'you cannot cap yourself': 'نمی‌توانی خودت را کپ کنی!',
+    'you can only cap today\'s check-ins': 'فقط تیک‌های امروز را می‌شود کپ گرفت.',
+    'this check-in was already challenged': 'این تیک قبلاً به رأی گذاشته شده.',
+    'this vote is closed': 'این رأی‌گیری تمام شده.',
+    'only the tied players can flip': 'فقط دو نفرِ مساوی می‌توانند سکه بیندازند.',
+    'pick up to 5 different habits': 'حداکثر ۵ عادت انتخاب کن.',
+    'register before joining the league': 'اول در برادری ثبت‌نام کن.',
+  };
+  if (map[error]) return map[error];
+  if (status === 0) return 'اتصال برقرار نشد — دوباره تلاش کن.';
+  return 'انجام نشد — دوباره تلاش کن.';
+}
+
+/* ---------------------------------------------------------- نمایش */
+function renderLeague() {
+  renderHomeLeague();
+  const box = document.getElementById('leagueBox');
+  if (!box) return;
+  if (!IN_TELEGRAM) {
+    box.innerHTML = `<div class="card"><div class="empty-state">لیگ فقط داخل تلگرام کار می‌کند.<br/>پنل را از داخل ربات باز کن.</div></div>`;
+    return;
+  }
+  const d = league.data;
+  if (!d) {
+    box.innerHTML = `<div class="card"><div class="empty-state">⏳ در حال بارگذاری لیگ…</div></div>`;
+    return;
+  }
+  const s = d.season;
+  const parts = [];
+  const title = s ? `لیگ ${lgEsc(s.label)}` : d.signup ? `لیگ ${lgEsc(d.signup.label)}` : 'لیگ ماهانه';
+  const sub = s && s.phase === 'active'
+    ? `روز ${toFa(s.day)} از ${toFa(s.days)}${s.doublePoints ? ' · امتیازها دو برابر ' : ''}`
+    : s && s.phase === 'finished' ? 'فصل تمام شد' : d.signup ? 'ثبت‌نام باز است' : 'فصل بعدی به‌زودی';
+  parts.push(`<div class="lg-hero">
+    <div><div class="lg-hero-title">${i('flame')}${title}</div><div class="lg-hero-sub">${sub}</div></div>
+    <button class="lg-help" data-lg="intro" aria-label="لیگ چطور کار می‌کند؟">؟</button>
+  </div>`);
+
+  if (d.recent) parts.push(resultCard(d.recent, true));
+  if (d.signup) parts.push(signupCard(d));
+  if (s && s.phase === 'active') {
+    if (s.joined) parts.push(todayCard(s), duelCard(s));
+    else parts.push(`<div class="card"><div class="empty-state">این ماه عضو لیگ نیستی <br/>ثبت‌نام ۳ روز آخر هر ماه برای ماه بعد باز می‌شود.</div></div>`);
+    parts.push(capsCard(s));
+    parts.push(tableCard(s));
+  } else if (s && s.phase === 'finished') {
+    parts.push(resultCard(s, false), tableCard(s));
+  }
+  if (!s && !d.signup) {
+    parts.push(`<div class="card"><div class="empty-state">هنوز فصلی شروع نشده.<br/>ثبت‌نام لیگ ۳ روز آخر هر ماه باز می‌شود؛ حداقل ${toFa(d.rules.minPlayers)} نفر لازم است.</div></div>`);
+  }
+  parts.push(hallCard(d));
+  box.innerHTML = parts.join('');
+  hydratePhotos(box);
+  startLeagueTimer();
+}
+
+function signupCard(d) {
+  const sg = d.signup;
+  const mine = new Set(sg.myVotes || []);
+  const people = sg.participants.map(p => avatarHtml(p.name || '؟', p.userId, 34)).join('');
+  const habits = d.habitPool.map(h => {
+    const on = mine.has(h.key);
+    const count = sg.tally[h.key] || 0;
+    return `<button class="lg-vote ${on ? 'on' : ''}" data-lg="vote" data-habit="${h.key}" aria-pressed="${on}">
+      ${lgEmoji(h.key)}
+      <span class="lg-vote-text"><b>${lgEsc(h.name)}</b><small>${lgEsc(h.hint || '')}</small></span>
+      <span class="lg-count">${toFa(count)} رأی</span>
+    </button>`;
+  }).join('');
+  return `<div class="card lg-signup">
+    <div class="card-head"><h2>ثبت‌نام لیگ ${lgEsc(sg.label)}</h2><span class="chip">${toFa(sg.participants.length)} نفر</span></div>
+    <p class="hint">فقط کسانی که ثبت‌نام کنند در لیگ این ماه هستند (حداقل ${toFa(sg.minPlayers)} نفر). ثبت‌نام تا شروع ماه باز است.</p>
+    <div class="lg-people">${people || '<span class="hint">هنوز کسی ثبت‌نام نکرده.</span>'}</div>
+    <button class="btn ${sg.joined ? '' : 'primary'} lg-wide" data-lg="${sg.joined ? 'leave' : 'join'}">${sg.joined ? 'انصراف از لیگ این ماه' : 'من هستم، ثبت‌نامم کن'}</button>
+    <div class="card-head lg-sub-head"><h2>عادت‌های این ماه</h2><span class="chip">${toFa(mine.size)} از ۵</span></div>
+    <p class="hint">تا ۵ عادت انتخاب کن؛ ۵ عادتِ پررأی، عادت‌های این ماه می‌شوند. رأی دادن یعنی ثبت‌نام.</p>
+    <div class="lg-votes">${habits}</div>
+  </div>`;
+}
+
+function todayCard(s) {
+  const mine = s.me || { today: [], freezesLeft: 0, frozenToday: false };
+  const done = new Map(mine.today.map(t => [t.habit, t]));
+  const myRow = s.standings.find(r => r.userId === ME_ID);
+  const tiles = s.habits.map(h => {
+    const t = done.get(h.key);
+    const photo = t ? (t.hasPhoto
+      ? `<button class="lg-photo has" data-lg="photo" data-checkin="${t.checkinId}"><img data-photo="${t.checkinId}" alt="" />عکس</button>`
+      : `<button class="lg-photo" data-lg="photo" data-checkin="${t.checkinId}">${i('camera')}عکس</button>`) : '';
+    return `<div class="lg-habit ${t ? 'done' : ''}">
+      <button class="lg-habit-hit" data-lg="${t ? 'uncheck' : 'check'}" data-habit="${h.key}" aria-pressed="${!!t}">
+        ${lgEmoji(h.key)}
+        <b>${lgEsc(h.name)}</b><small>${lgEsc(h.hint || '')}</small>
+        <span class="lg-tick">${t ? i('check') : ''}</span>
+      </button>${photo}
+    </div>`;
+  }).join('');
+  const pct = s.habits.length ? Math.round(done.size / s.habits.length * 100) : 0;
+  return `<div class="card lg-today">
+    <div class="card-head"><h2>امروز</h2><span class="chip">${myRow ? `${i('flame')}${toFa(myRow.streak)} · ${lgSigned(myRow.points)}` : ''}</span></div>
+    <div class="lg-bar"><span style="width:${pct}%"></span></div>
+    <div class="lg-habits">${tiles}</div>
+    <div class="lg-freeze">${mine.frozenToday
+      ? 'امروز فریز شده؛ استریک‌هایت سالم می‌ماند.'
+      : `<span>مریضی یا سفر؟ ${toFa(mine.freezesLeft)} فریز برای این ماه داری.</span>${mine.freezesLeft > 0 ? '<button class="link-btn" data-lg="freeze">فریز امروز</button>' : ''}`}</div>
+  </div>`;
+}
+
+function duelCard(s) {
+  const d = s.duel;
+  if (!d) return '';
+  if (d.bye) return `<div class="card lg-duel"><div class="card-head"><h2>دوئل هفتهٔ ${toFa(d.week)}</h2></div><p class="hint">این هفته حریف نداری؛ ۱۵ امتیاز استراحت می‌گیری.</p></div>`;
+  const total = d.myPoints + d.theirPoints;
+  const share = total ? Math.round(d.myPoints / total * 100) : 50;
+  return `<div class="card lg-duel">
+    <div class="card-head"><h2>دوئل هفتهٔ ${toFa(d.week)}</h2><span class="chip">${toFa(Math.max(0, d.daysLeft))} روز مانده · برنده +۳۰</span></div>
+    <div class="lg-duel-body">
+      <div class="lg-side ${d.myPoints > d.theirPoints ? 'lead' : ''}">${avatarHtml(lgName(ME_ID), ME_ID, 48)}<b>شما</b><strong>${toFa(d.myPoints)}</strong></div>
+      <div class="lg-vs">${i('swords')}</div>
+      <div class="lg-side ${d.theirPoints > d.myPoints ? 'lead' : ''}">${avatarHtml(d.opponentName || '؟', d.opponentId, 48)}<b>${lgEsc(d.opponentName || '')}</b><strong>${toFa(d.theirPoints)}</strong></div>
+    </div>
+    <div class="lg-duel-bar"><span style="width:${share}%"></span></div>
+  </div>`;
+}
+
+function capsCard(s) {
+  if (!s.caps || !s.caps.length) return '';
+  const rows = s.caps.map(c => {
+    const own = c.ownerId === ME_ID;
+    const can = s.joined && !own;
+    const votes = can ? `<div class="lg-cap-vote">
+        <button class="btn ${c.myVote === 'real' ? 'primary' : ''}" data-lg="capvote" data-cap="${c.id}" data-vote="real">واقعیه · ${toFa(c.real)}</button>
+        <button class="btn lg-danger ${c.myVote === 'cap' ? 'on' : ''}" data-lg="capvote" data-cap="${c.id}" data-vote="cap">کپه · ${toFa(c.cap)}</button>
+      </div>` : `<p class="hint">${own ? 'دربارهٔ توست؛ رأی نمی‌دهی. ' : ''}${toFa(c.real)} واقعی · ${toFa(c.cap)} کپ</p>`;
+    return `<div class="lg-cap">
+      <div class="lg-cap-head">${avatarHtml(c.ownerName || '؟', c.ownerId, 38)}<div><b>${lgEsc(c.ownerName || '')}</b><small>${lgEsc(c.raisedByName || '')} می‌گوید «${lgEmoji(c.habit)} ${lgEsc(habitName(s, c.habit))}» کپه</small></div></div>
+      ${c.hasPhoto ? `<img class="lg-cap-photo" data-photo="${c.checkinId}" alt="عکس اثبات" />` : `<p class="hint">${i('camera')}بدون عکس</p>`}
+      ${votes}
+      <div class="lg-cap-foot">مساوی = تیک می‌ماند · <span data-closes="${lgEsc(c.closesAt)}">—</span></div>
+    </div>`;
+  }).join('');
+  return `<div class="card lg-caps"><div class="card-head"><h2>${i('circle-alert')}کپه یا واقعی؟</h2></div>${rows}</div>`;
+}
+
+const habitName = (s, key) => (s.habits.find(h => h.key === key) || {}).name || key;
+
+function tableCard(s) {
+  const n = s.standings.length;
+  const bottom = n > 1 ? s.standings.filter(r => r.points === s.standings[n - 1].points).map(r => r.userId) : [];
+  const beer = s.result && s.result.beerIds && s.result.beerIds.length ? s.result.beerIds : bottom;
+  const medals = ['', '', ''];
+  const rows = s.standings.map((r, idx) => {
+    const isBeer = beer.includes(r.userId);
+    const open = league.openMember === r.userId && s.phase === 'active';
+    return `<div class="lg-row-wrap ${open ? 'open' : ''}">
+      <button class="lg-row ${r.userId === ME_ID ? 'you' : ''} ${isBeer ? 'beer' : ''}" data-lg="member" data-id="${r.userId}">
+        <span class="lg-pos">${idx < 3 ? `<i class="medal m${idx + 1}">${toFa(idx + 1)}</i>` : toFa(idx + 1)}</span>
+        ${avatarHtml(r.name, r.userId, 36)}
+        <span class="lg-row-body"><b>${lgEsc(r.name)}</b><small>${isBeer ? 'منطقه‌ی آبجو' : s.phase === 'active' ? `امروز ${toFa(r.today)} از ${toFa(s.habits.length)}` : ''}</small></span>
+        ${r.streak > 1 ? `<span class="lg-streak">${i('flame')}${toFa(r.streak)}</span>` : ''}
+        <span class="lg-pts">${toFa(r.points)}</span>
+      </button>
+      ${open ? memberToday(s, r.userId) : ''}
+    </div>`;
+  }).join('');
+  return `<div class="card lg-table"><div class="card-head"><h2>${i('trophy')}جدول لیگ</h2><span class="chip">${toFa(n)} بازیکن</span></div>${rows || '<div class="empty-state">هنوز بازیکنی نیست.</div>'}</div>`;
+}
+
+function memberToday(s, userId) {
+  const list = (s.todayCheckins || {})[userId] || [];
+  const done = new Map(list.map(t => [t.habit, t]));
+  const canCap = s.joined && userId !== ME_ID;
+  const capped = new Set((s.caps || []).map(c => c.checkinId));
+  return `<div class="lg-member-today">${s.habits.map(h => {
+    const t = done.get(h.key);
+    return `<div class="lg-mt ${t ? 'on' : ''}">
+      ${lgEmoji(h.key)}<span class="lg-mt-name">${lgEsc(h.name)}</span>
+      ${t && t.hasPhoto ? `<img class="lg-thumb" data-photo="${t.checkinId}" alt="" />` : ''}
+      ${t ? (canCap ? (capped.has(t.checkinId) ? '<span class="chip">در حال رأی</span>' : `<button class="btn lg-danger small" data-lg="cap" data-checkin="${t.checkinId}">کپه!</button>`) : `<span class="lg-ok">${i('check')}</span>`) : '<span class="hint">هنوز نه</span>'}
+    </div>`;
+  }).join('')}</div>`;
+}
+
+function resultCard(s, compact) {
+  const r = s.result || {};
+  const champs = (r.champions || []).map(lgName);
+  let beer = '';
+  if (r.beerKind === 'single' && r.beerIds.length) beer = `<b>${lgEsc(lgName(r.beerIds[0]))}</b> آبجوی همه را می‌خرد!`;
+  else if (r.beerKind === 'split') beer = `<b>${lgEsc(r.beerIds.map(lgName).join('، '))}</b> مساوی ته جدول‌اند و پول آبجو را تقسیم می‌کنند.`;
+  else if (r.beerKind === 'coin' && r.beerIds.length) beer = `سکه انتخاب کرد: <b>${lgEsc(lgName(r.beerIds[0]))}</b> آبجو می‌خرد!`;
+  else if (r.beerKind === 'coin') {
+    const pool = r.coinPool || [];
+    const canFlip = pool.includes(ME_ID) || (typeof isAdmin !== 'undefined' && isAdmin);
+    const deadline = r.coinDeadline ? new Date(r.coinDeadline).toLocaleString('fa-IR', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : '';
+    beer = `<div class="lg-coin">
+      <div class="lg-coin-stage">${avatarHtml(lgName(pool[0]), pool[0], 48)}<div class="lg-coin-face" id="lgCoin">${i('coins')}</div>${avatarHtml(lgName(pool[1]), pool[1], 48)}</div>
+      <p>${lgEsc(lgName(pool[0]))} و ${lgEsc(lgName(pool[1]))} مساوی ته جدول‌اند. سکه تعیین می‌کند کی آبجو می‌خرد.${deadline ? ` اگر تا ${deadline} نزنند، ربات خودش می‌اندازد.` : ''}</p>
+      ${canFlip ? `<button class="btn primary lg-wide" data-lg="coin" data-season="${s.id}">پرتاب سکه</button>` : ''}
+    </div>`;
+  }
+  return `<div class="card lg-result ${compact ? 'compact' : ''}">
+    <div class="lg-champ">${i('crown')}<span>${compact ? `قهرمان ${lgEsc(s.label)}` : 'قهرمان این فصل'}</span><b>${lgEsc(champs.join(' و ') || '—')}</b></div>
+    ${beer ? `<div class="lg-beer">${beer}</div>` : ''}
+  </div>`;
+}
+
+function hallCard(d) {
+  if (!d.hall || !d.hall.length) return '';
+  return `<div class="card lg-hall"><div class="card-head"><h2>${i('crown')}تالار افتخار</h2></div>${d.hall.map(h => `<div class="lg-hall-row">
+    <span class="lg-hall-month">${lgEsc(h.label)}</span>
+    <span>${i('trophy')}${lgEsc((h.champions || []).join('، ') || '—')}</span>
+    <span>${i('beer')}${lgEsc((h.beer || []).join('، ') || '—')}</span>
+  </div>`).join('')}</div>`;
+}
+
+function renderHomeLeague() {
+  const el = document.getElementById('homeLeague');
+  if (!el) return;
+  const d = league.data;
+  if (!IN_TELEGRAM || league.available === false || !d || (!d.season && !d.signup)) { el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false;
+  const s = d.season;
+  let line = '', habits = '', ring = '';
+  if (s && s.phase === 'active' && s.joined) {
+    const pos = s.standings.findIndex(r => r.userId === ME_ID) + 1;
+    const today = (s.me && s.me.today) || [];
+    const done = new Set(today.map(t => t.habit));
+    const pct = s.habits.length ? done.size / s.habits.length : 0;
+    line = `رتبه‌ی ${toFa(pos)} از ${toFa(s.standings.length)} · امروز ${toFa(done.size)} از ${toFa(s.habits.length)}`;
+    ring = `<span class="lt-ring" style="--p:${pct}"><b>${toFa(done.size)}/${toFa(s.habits.length)}</b></span>`;
+    habits = `<div class="lt-habits">${s.habits.map(h => `<button class="hh ${done.has(h.key) ? 'on' : ''}" data-lg="${done.has(h.key) ? 'uncheck' : 'check'}" data-habit="${h.key}" aria-pressed="${done.has(h.key)}">${lgEmoji(h.key)}<small>${lgEsc(h.name)}</small></button>`).join('')}</div>`;
+  } else if (d.signup && !d.signup.joined) line = 'ثبت‌نام لیگ باز است — بیا تو!';
+  else if (d.signup) line = 'ثبت‌نام کردی؛ عادت‌ها را انتخاب کن';
+  else if (s && s.phase === 'finished') line = 'فصل تمام شد — ببین کی آبجو می‌خرد';
+  else line = 'این ماه عضو لیگ نیستی';
+  el.innerHTML = `<section class="lt-card"><button class="lt-head" data-lg="open">${ring || `<span class="lt-flame">${i('flame')}</span>`}<span class="lt-title"><small>لیگ ${lgEsc((s || d.signup).label)}</small><strong>${line}</strong></span>${i('chevron-left')}</button>${habits}</section>`;
+}
+
+/* ---------------------------------------------------------- عکس‌ها */
+async function hydratePhotos(root) {
+  for (const img of root.querySelectorAll('img[data-photo]')) {
+    const id = img.dataset.photo;
+    if (league.photoUrls[id]) { img.src = league.photoUrls[id]; continue; }
+    const { status, body } = await leagueRequest('/api/league/photo/' + id);
+    if (status === 200 && body instanceof Blob) {
+      league.photoUrls[id] = URL.createObjectURL(body);
+      img.src = league.photoUrls[id];
+    }
+  }
+}
+
+function pickPhoto(checkinId) {
+  league.pendingPhoto = checkinId;
+  let input = document.getElementById('lgPhotoInput');
+  if (!input) {
+    input = document.createElement('input');
+    input.type = 'file'; input.accept = 'image/*'; input.id = 'lgPhotoInput'; input.hidden = true;
+    document.body.appendChild(input);
+    input.addEventListener('change', () => {
+      const file = input.files && input.files[0];
+      input.value = '';
+      if (file && league.pendingPhoto) uploadPhoto(league.pendingPhoto, file);
+    });
+  }
+  input.click();
+}
+
+/* عکس با canvas کوچک و دوباره JPEG می‌شود؛ این کار اطلاعات مکان (EXIF/GPS) را هم پاک می‌کند. */
+function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const encode = (side, quality) => {
+        const scale = Math.min(1, side / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        return new Promise(r => c.toBlob(r, 'image/jpeg', quality));
+      };
+      (async () => {
+        for (const [side, q] of [[1280, .82], [1080, .72], [900, .62], [720, .55]]) {
+          const blob = await encode(side, q);
+          if (blob && blob.size <= PHOTO_MAX_BYTES) return resolve(blob);
+        }
+        reject(new Error('too big'));
+      })();
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('not an image')); };
+    img.src = url;
+  });
+}
+
+async function uploadPhoto(checkinId, file) {
+  showToast('⏳ در حال آپلود عکس…');
+  let blob;
+  try { blob = await shrinkPhoto(file); } catch (e) { showToast('این فایل عکس نیست یا خیلی بزرگ است.'); return; }
+  const { status, body } = await leagueRequest('/api/league/photo?checkin=' + checkinId, {
+    method: 'POST', body: blob, headers: { 'Content-Type': 'image/jpeg' },
+  });
+  league.pendingPhoto = null;
+  if (status === 200 && body && body.ok) {
+    delete league.photoUrls[checkinId];
+    showToast('عکس ثبت شد؛ اگر کسی کپ بگیرد، اول عکست را می‌بیند.');
+    haptic('light');
+    await loadLeague();
+    renderLeague();
+  } else {
+    showToast('' + (status === 413 ? 'عکس خیلی بزرگ است.' : leagueErrorText(body && body.error, status)));
+  }
+}
+
+/* ---------------------------------------------------------- شمارش معکوس کپ‌ها */
+function startLeagueTimer() {
+  clearInterval(league.timer);
+  const tick = () => {
+    const els = document.querySelectorAll('#leagueBox [data-closes]');
+    if (!els.length) { clearInterval(league.timer); return; }
+    let expired = false;
+    els.forEach(el => {
+      const left = Math.max(0, Math.round((new Date(el.dataset.closes) - Date.now()) / 1000));
+      el.textContent = left ? `${toFa(Math.floor(left / 60))}:${toFa(String(left % 60).padStart(2, '0'))} مانده` : 'تمام شد';
+      if (!left) expired = true;
+    });
+    if (expired && !league.busy) { clearInterval(league.timer); setTimeout(async () => { await loadLeague(); renderLeague(); }, 1500); }
+  };
+  tick();
+  league.timer = setInterval(tick, 1000);
+}
+
+/* ---------------------------------------------------------- معرفی بار اول */
+const LEAGUE_SLIDES = [
+  { art: ['flame'], tone: 'orange', title: 'لیگ ماهانه‌ی رفقا', text: 'یه رقابت سالم و باحال بین خودمون. هر ماه یه فصل جدید؛ ۳ روز آخر هر ماه، هر کی بخواد برای ماه بعد ثبت‌نام می‌کنه.' },
+  { art: ['droplet', 'book-open', 'activity'], tone: 'blue', title: 'هر روز عادت‌هاتو تیک بزن', text: '۵ عادت ماه رو خودتون با رأی انتخاب می‌کنید. هر تیک ۱۰ امتیاز؛ همه‌ی عادت‌ها رو بزنی «روز کامل» و ۱۰ امتیاز جایزه.' },
+  { art: ['flame'], tone: 'orange', streak: true, title: 'استریک رو نسوزون', text: 'هر روزی که پشت‌سرهم انجامش بدی تا ۵ امتیاز بیشتر می‌گیری. مریض یا مسافری؟ ماهی ۲ تا فریز داری.' },
+  { art: ['swords'], tone: 'red', title: 'دوئل هفتگی', text: 'هر هفته با یکی از بچه‌ها رودررو می‌شی؛ برنده ۳۰ امتیاز. هفته‌ی آخر همه‌چی دو برابره.' },
+  { art: ['camera'], tone: 'green', bubble: 'کپه!', title: 'عکس بذار، کپ نخور', text: 'برای هر تیک می‌تونی عکس بذاری. اگه کسی فکر کنه تیکت فیکه، می‌گه «کپه!» و بچه‌ها ۵ دقیقه رأی می‌دن. مساوی؟ تیک می‌مونه.' },
+  { art: ['beer'], tone: 'yellow', title: 'آخر جدول آبجو می‌خره', text: 'نفر آخر آبجوی همه رو می‌خره. دو نفر مساوی؟ دوئل سکه. سه نفر یا بیشتر؟ پول رو تقسیم می‌کنن. قهرمان‌های مساوی هم عنوان رو شریک می‌شن.' },
+];
+
+function leagueIntroSeen() { try { return localStorage.getItem(LEAGUE_INTRO_KEY) === '1'; } catch (e) { return false; } }
+
+function openLeagueIntro() {
+  if (document.getElementById('lgIntro')) return;
+  const last = LEAGUE_SLIDES.length - 1;
+  const el = document.createElement('div');
+  el.id = 'lgIntro'; el.className = 'lg-intro'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true');
+  el.innerHTML = `<div class="lg-intro-top"><span class="lg-dots">${LEAGUE_SLIDES.map((_, k) => `<i class="${k ? '' : 'on'}"></i>`).join('')}</span><button class="lg-skip" data-intro="skip">رد شدن</button></div>
+    <div class="lg-track">${LEAGUE_SLIDES.map((s, k) => `<section class="lg-slide ${k ? '' : 'seen'}"><div class="lg-art tone-${s.tone}">${s.art.map((n, k) => `<span class="lg-art-ic" style="--k:${k}">${i(n)}</span>`).join('')}${s.streak ? '<b>۷ روز</b>' : ''}${s.bubble ? `<em>${s.bubble}</em>` : ''}</div><h2>${s.title}</h2><p>${s.text}</p></section>`).join('')}</div>
+    <div class="lg-intro-foot"><button class="btn primary lg-wide" data-intro="next">بعدی</button></div>`;
+  document.body.appendChild(el);
+  document.body.style.overflow = 'hidden';
+  const track = el.querySelector('.lg-track'), dots = [...el.querySelectorAll('.lg-dots i')], next = el.querySelector('[data-intro="next"]');
+  let idx = 0;
+  const show = k => { idx = k; dots.forEach((d, j) => d.classList.toggle('on', j === k)); el.querySelectorAll('.lg-slide')[k].classList.add('seen'); next.textContent = k === last ? 'بزن بریم' : 'بعدی'; };
+  track.addEventListener('scroll', () => { const k = Math.round(Math.abs(track.scrollLeft) / track.clientWidth); if (k !== idx && k >= 0 && k <= last) show(k); }, { passive: true });
+  const close = () => { try { localStorage.setItem(LEAGUE_INTRO_KEY, '1'); } catch (e) { /* ok */ } el.classList.add('leaving'); document.body.style.overflow = ''; setTimeout(() => el.remove(), 220); };
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-intro]'); if (!b) return;
+    if (b.dataset.intro === 'skip') close();
+    if (b.dataset.intro === 'next') { haptic('light'); if (idx === last) close(); else track.scrollTo({ left: -(idx + 1) * track.clientWidth, behavior: 'smooth' }); }
+  });
+}
+
+/* ---------------------------------------------------------- رویدادها */
+async function onLeagueShow() {
+  renderLeague();
+  if (!leagueIntroSeen()) setTimeout(openLeagueIntro, 250);
+  await loadLeague();
+  renderLeague();
+}
+window.onLeagueShow = onLeagueShow;
+
+document.addEventListener('click', async e => {
+  const el = e.target.closest('[data-lg]');
+  if (!el) return;
+  const a = el.dataset.lg;
+  const s = league.data && league.data.season;
+  if (a === 'open') { showScreen('league'); return; }
+  if (a === 'intro') { openLeagueIntro(); return; }
+  if (a === 'join') await leagueAction('/api/league/join', {}, 'به لیگ خوش آمدی!');
+  if (a === 'leave') await leagueAction('/api/league/leave', {}, 'از لیگ این ماه بیرون آمدی.');
+  if (a === 'vote') {
+    const sg = league.data.signup;
+    const mine = new Set(sg.myVotes || []);
+    const key = el.dataset.habit;
+    if (mine.has(key)) mine.delete(key);
+    else if (mine.size >= 5) { showToast('حداکثر ۵ عادت؛ اول یکی را بردار.'); return; }
+    else mine.add(key);
+    await leagueAction('/api/league/vote-habits', { habits: [...mine] });
+  }
+  if (a === 'check') {
+    const ok = await leagueAction('/api/league/checkin', { habit: el.dataset.habit });
+    if (ok) {
+      const today = (league.data.season.me || { today: [] }).today;
+      const full = today.length === league.data.season.habits.length;
+      showToast(full ? 'روز کامل! ۱۰ امتیاز جایزه' : 'ثبت شد! عکس بگذار که کپ نخوری.');
+      if (window.burst) burst(document.querySelector(`[data-habit="${el.dataset.habit}"]`), full ? ['#58cc02', '#1cb0f6', '#ffc800', '#ff86d0', '#ff9600'] : ['#58cc02', '#ffc800', '#ffffff']);
+      haptic(today.length === league.data.season.habits.length ? 'heavy' : 'medium');
+    }
+  }
+  if (a === 'uncheck') await leagueAction('/api/league/uncheck', { habit: el.dataset.habit }, 'تیک برداشته شد.');
+  if (a === 'photo') pickPhoto(Number(el.dataset.checkin));
+  if (a === 'freeze') await leagueAction('/api/league/freeze', {}, 'امروز فریز شد؛ استریک‌هایت سالم می‌ماند.');
+  if (a === 'member' && s && s.phase === 'active') { league.openMember = league.openMember === Number(el.dataset.id) ? null : Number(el.dataset.id); renderLeague(); }
+  if (a === 'cap') await leagueAction('/api/league/cap', { checkin_id: Number(el.dataset.checkin) }, 'کپ ثبت شد؛ بچه‌ها ۵ دقیقه وقت دارند رأی بدهند.');
+  if (a === 'capvote') await leagueAction('/api/league/cap-vote', { cap_id: Number(el.dataset.cap), vote: el.dataset.vote }, 'رأی‌ات ثبت شد.');
+  if (a === 'coin') {
+    const coin = document.getElementById('lgCoin');
+    if (coin) coin.classList.add('flipping');
+    const res = await leagueAction('/api/league/coin-flip', { season_id: Number(el.dataset.season) });
+    if (res) showToast(`${lgName(res.loserId)} آبجو می‌خرد!`);
+  }
+});
+
+// کارت لیگ در خانه را هم پر کن (بدون باز کردن تب)
+document.addEventListener('DOMContentLoaded', () => { setTimeout(async () => { if (await loadLeague()) renderHomeLeague(); }, 600); });

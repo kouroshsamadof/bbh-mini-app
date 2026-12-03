@@ -30,6 +30,7 @@ load_dotenv()
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import kudos
 import league
 import scoring
 import strike_cases
@@ -398,13 +399,14 @@ def ensure_stub(cur_user: dict, name: str | None = None, age: int | None = None)
             VALUES (?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 username   = COALESCE(excluded.username, members.username),
-                full_name  = excluded.full_name,
+                full_name  = COALESCE(?, members.full_name),
                 age        = COALESCE(excluded.age, members.age),
                 updated_at = excluded.updated_at
             """,
-            (uid, cur_user.get("username"), full_name, age, uid, now, now),
+            (uid, cur_user.get("username"), full_name, age, uid, now, now, full_name if name else None),
         )
-    return full_name
+        row = _get_conn().execute("SELECT full_name FROM members WHERE user_id = ?", (uid,)).fetchone()
+    return row["full_name"] if row else full_name
 
 
 # -------------------------------------------------- HTTP سرور
@@ -508,6 +510,15 @@ class Handler(BaseHTTPRequestHandler):
                     logger.exception("league advance failed")
                 state = league.state(conn, user["id"])
             self._send_json(200, state)
+            return
+        if path == "/api/plus-feed":
+            user = _require_user(self.headers.get("X-Init-Data"))
+            if not user:
+                self._send_json(401, {"error": "not authorized"})
+                return
+            conn = _get_conn()
+            self._send_json(200, {"feed": kudos.feed(conn), "givenToday": kudos.given_today(conn, user["id"]),
+                                  "dailyLimit": kudos.DAILY_LIMIT, "sameTargetDays": kudos.SAME_TARGET_DAYS})
             return
         if path.startswith("/api/league/photo/"):
             user = _require_user(self.headers.get("X-Init-Data"))
@@ -665,6 +676,24 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self._league_post(parsed_path, user, data):
+            return
+
+        if parsed_path == "/api/plus":
+            target = data.get("target_id")
+            if not isinstance(target, int) or isinstance(target, bool) or target <= 0:
+                self._send_json(400, {"error": "invalid target"})
+                return
+            if not _is_member(user["id"]):
+                self._send_json(403, {"error": "register before giving a plus"})
+                return
+            row = _get_conn().execute("SELECT full_name FROM members WHERE user_id = ?", (user["id"],)).fetchone()
+            try:
+                with _lock:
+                    pid = kudos.give(_get_conn(), user["id"], row["full_name"], target, data.get("reason"))
+            except kudos.KudosError as error:
+                self._send_json(error.status, {"error": str(error)})
+                return
+            self._send_json(200, {"ok": True, "id": pid})
             return
 
         if parsed_path == "/api/register":

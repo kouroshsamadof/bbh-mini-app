@@ -299,7 +299,11 @@ async def cmd_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
         kb = InlineKeyboardMarkup([[InlineKeyboardButton("🎮 باز کردن پنل (داخل تلگرام)", url=startapp)]])
     else:
         text = "🎮 «پنل برادری BBH» آماده است!"
-        kb = InlineKeyboardMarkup([[InlineKeyboardButton("🎮 باز کردن پنل (داخل چت)", web_app=WebAppInfo(url=pages_url))]])
+        rows = [[InlineKeyboardButton("🎮 باز کردن پنل (داخل چت)", web_app=WebAppInfo(url=pages_url))]]
+        if await is_master(update, context):
+            # Admin-only preview of the redesigned panel before it replaces the current one.
+            rows.append([InlineKeyboardButton("🧪 نسخه‌ی جدید (آزمایشی)", web_app=WebAppInfo(url=pages_url + "next/"))])
+        kb = InlineKeyboardMarkup(rows)
     await update.effective_message.reply_text(text, reply_markup=kb)
 
 

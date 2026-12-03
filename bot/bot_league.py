@@ -8,6 +8,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import CommandHandler, ContextTypes
 
 import config
+import kudos
 import league
 
 logger = logging.getLogger(__name__)
@@ -129,6 +130,7 @@ async def league_tick(context: ContextTypes.DEFAULT_TYPE):
     chat = _chat_id()
     if not chat:
         return
+    await _announce_kudos(context, c, chat)
     for season_id, marker in league.pending_announcements(c):
         text = announcement_text(season_id, marker)
         if not text:
@@ -140,6 +142,22 @@ async def league_tick(context: ContextTypes.DEFAULT_TYPE):
             logger.warning("league announcement %s/%s failed; will retry", season_id, marker)
             return
         league.mark_announced(c, season_id, marker)
+
+
+async def _announce_kudos(context, c, chat):
+    """Post member-to-member +1s from the Mini App to the group, once each."""
+    raw = _db.get_setting("kudos_announced_id")
+    if raw is None:   # first run: don't post history
+        last = c.execute("SELECT COALESCE(MAX(id), 0) FROM points").fetchone()[0]
+        _db.set_setting("kudos_announced_id", str(last))
+        return
+    for row in kudos.unannounced(c, int(raw)):
+        try:
+            await context.bot.send_message(chat, f"✨ {row[2]} به {row[1]} یک امتیاز مثبت داد:\n«{row[3]}»")
+        except Exception:
+            logger.warning("kudos announcement %s failed; will retry", row[0])
+            return
+        _db.set_setting("kudos_announced_id", str(row[0]))
 
 
 async def league_reminder(context: ContextTypes.DEFAULT_TYPE):

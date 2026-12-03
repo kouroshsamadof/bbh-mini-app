@@ -131,6 +131,21 @@ class LeagueApi(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/league/admin/remove-participant", {"season_id": self.sid, "user_id": 202})[0], 403)
         self.assertEqual(self.request("GET", "/api/league", auth_age=2 * 24 * 3600)[0], 401)
 
+    def test_member_plus_endpoint(self):
+        self.assertEqual(self.request("POST", "/api/plus", {"target_id": 202, "reason": "کمک کرد"})[0], 200)
+        self.assertEqual(self.request("POST", "/api/plus", {"target_id": 303, "reason": "باز"})[0], 429)
+        self.assertEqual(self.request("POST", "/api/plus", {"target_id": 202, "reason": "x"}, uid=9999)[0], 403)
+        status, body = self.request("GET", "/api/plus-feed")
+        self.assertEqual(status, 200)
+        self.assertEqual(body["feed"][0]["targetId"], 202)
+        self.assertEqual(body["givenToday"], 1)
+
+    def test_posting_news_keeps_a_registered_name(self):
+        self.assertEqual(self.request("POST", "/api/register", {"name": "نام دلخواه"})[0], 200)
+        self.assertEqual(self.request("POST", "/api/news", {"content": "سلام بچه‌ها"})[0], 200)
+        name = api._get_conn().execute("SELECT full_name FROM members WHERE user_id = 101").fetchone()[0]
+        self.assertEqual(name, "نام دلخواه")
+
     def test_large_photo_rejected(self):
         cid = self.request("POST", "/api/league/checkin", {"habit": "water"})[1]["checkinId"]
         big = b"\xff\xd8\xff" + b"0" * (api.LEAGUE_PHOTO_MAX + 10)
