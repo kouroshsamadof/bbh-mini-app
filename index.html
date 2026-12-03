@@ -8,6 +8,7 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏆</text></svg>" />
   <link rel="stylesheet" href="css/style.css?v=20261203-permissions" />
+  <link rel="stylesheet" href="css/league.css?v=20261203-league" />
 </head>
 <body>
   <!-- سربرگ -->
@@ -49,6 +50,8 @@
         </div>
       </div>
 
+      <div id="homeLeague" hidden></div>
+
       <div class="card">
         <div class="card-head">
           <h2>🥇 رتبه‌ی شما</h2>
@@ -89,6 +92,11 @@
         <div class="char-counter"><span id="abilityCounter">۰ / ۴۸</span></div>
         <div class="save-note" id="abilityNote"></div>
       </div>
+    </section>
+
+    <!-- لیگ ماهانه -->
+    <section class="screen" id="screen-league">
+      <div id="leagueBox"></div>
     </section>
 
     <!-- رتبه‌بندی -->
@@ -151,7 +159,7 @@
   <!-- نوار پایین -->
   <nav class="bottomnav">
     <button class="nav-btn active" data-screen="home"><span>🏠</span>خانه</button>
-    <button class="nav-btn" data-screen="stats"><span>📊</span>آمار</button>
+    <button class="nav-btn" data-screen="league"><span>🔥</span>لیگ</button>
     <button class="nav-btn" data-screen="rankings"><span>🏆</span>رتبه‌بندی</button>
     <button class="nav-btn" data-screen="news"><span>📢</span>خبر</button>
     <button class="nav-btn" data-screen="strike"><span>🔴</span>استرایک</button>
@@ -161,5 +169,6 @@
 
 <script src="js/config.js?v=2"></script>
 <script src="js/app.js?v=20261203-permissions"></script>
+<script src="js/league.js?v=20261203-league"></script>
 </body>
 </html>
