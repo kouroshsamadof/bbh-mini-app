@@ -256,7 +256,7 @@ main{max-width:560px;margin:auto;padding:14px 16px calc(110px + env(safe-area-in
 .plus-feed{margin-top:28px}
 .plus-item{display:flex;align-items:center;gap:12px;padding:10px 12px}
 .plus-item+.plus-item{border-top:2px solid var(--line)}
-.plus-item>span{flex:1;display:grid;min-width:0}
+.plus-item>span:not(.avatar){flex:1;display:grid;min-width:0}
 .plus-item small{color:var(--muted);font-weight:700;font-size:.8125rem;overflow-wrap:anywhere}
 .plus-item b{color:var(--green);font-weight:900}
 
@@ -362,3 +362,29 @@ input[type=range]{width:100%;accent-color:var(--blue)}
   .btn:hover:not(:disabled){filter:brightness(1.05)}
 }
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* ============ News reactions ============ */
+.reacts{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-inline-start:50px}
+.react{display:inline-flex;align-items:center;gap:5px;height:34px;padding:0 11px;border-radius:999px;background:var(--card);border:2px solid var(--line);font-weight:900;font-size:.8125rem;color:var(--text);transition:transform 110ms var(--ease-out),background-color 160ms ease,border-color 160ms ease}
+.react:active{transform:scale(.92)}
+.react b{font-variant-numeric:tabular-nums}
+.react.on{background:color-mix(in srgb,var(--blue) 16%,var(--card));border-color:var(--blue);color:var(--blue)}
+.react.add{width:34px;padding:0;justify-content:center;color:var(--muted);border-style:dashed}
+.react.add svg{width:16px;height:16px;stroke-width:3}
+.react-emoji{font-size:1.05rem;line-height:1}
+.react-word{font-weight:900;letter-spacing:0;transform:skewX(-8deg);display:inline-block}
+.react.lame,.pick.lame{background:color-mix(in srgb,var(--yellow) 16%,var(--card));border-color:color-mix(in srgb,var(--yellow) 55%,var(--line));color:var(--yellow-d)}
+[data-theme=dark] .react.lame,[data-theme=dark] .pick.lame{color:var(--yellow)}
+.react.lame.on{background:var(--yellow);border-color:var(--yellow-d);color:#3d2e00}
+.react-picker{display:flex;flex-wrap:wrap;gap:6px;margin-inline-start:50px;padding:8px;border-radius:20px;background:var(--card);border:2px solid var(--line);box-shadow:0 4px 0 var(--line);animation:picker-in 260ms var(--spring) both;width:fit-content}
+@keyframes picker-in{from{transform:translateY(-6px) scale(.92);opacity:0}}
+.pick{display:grid;place-items:center;min-width:44px;height:44px;padding:0 10px;border-radius:14px;border:2px solid transparent;transition:transform 110ms var(--ease-out),background-color 160ms ease}
+.pick:active{transform:scale(.88)}
+.pick .react-emoji{font-size:1.5rem}
+.pick.on{background:color-mix(in srgb,var(--blue) 16%,transparent);border-color:var(--blue)}
+.pick.lame{border:2px solid color-mix(in srgb,var(--yellow) 55%,var(--line))}
+.react.popped{animation:react-pop 420ms var(--spring)}
+@keyframes react-pop{40%{transform:scale(1.25)}}
+.react.wobble{animation:wobble 600ms ease-in-out}
+@keyframes wobble{15%{transform:rotate(-12deg) scale(1.15)}30%{transform:rotate(10deg)}45%{transform:rotate(-8deg)}60%{transform:rotate(6deg)}75%{transform:rotate(-3deg)}}
+.peek-reacts{display:flex;gap:10px;font-style:normal;font-weight:900;font-size:.75rem;color:var(--muted);margin-top:4px}

@@ -32,6 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import kudos
 import league
+import reactions
 import scoring
 import strike_cases
 import uuid
@@ -170,6 +171,20 @@ def _get_conn():
             _conn.execute("PRAGMA busy_timeout=5000")
             _migrate_news_schema(_conn)
     return _conn
+
+
+_reactions_ready = None
+
+
+def _react_conn():
+    """Connection with the news_reactions table guaranteed to exist."""
+    global _reactions_ready
+    conn = _get_conn()
+    if _reactions_ready is not conn:
+        with _lock:
+            reactions.ensure_schema(conn)
+        _reactions_ready = conn
+    return conn
 
 
 def _is_member(user_id):
@@ -476,7 +491,12 @@ class Handler(BaseHTTPRequestHandler):
             qs = dict(parse_qsl(parsed_path[1])) if len(parsed_path) > 1 else {}
             chat_id = int(qs["chat_id"]) if qs.get("chat_id") else None
             news = get_all_news(chat_id)
-            self._send_json(200, {"news": news})
+            with _lock:
+                react = reactions.summary(_react_conn(), [n["id"] for n in news], user["id"])
+            for n in news:
+                n["reactions"] = react[n["id"]]["counts"]
+                n["myReactions"] = react[n["id"]]["mine"]
+            self._send_json(200, {"news": news, "reactionKeys": reactions.REACTIONS})
             return
         if path == "/api/strike-votes":
             user = _require_user(self.headers.get("X-Init-Data"))
@@ -676,6 +696,24 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self._league_post(parsed_path, user, data):
+            return
+
+        if parsed_path == "/api/news/react":
+            news_id = data.get("news_id")
+            if not isinstance(news_id, int) or isinstance(news_id, bool) or news_id <= 0:
+                self._send_json(400, {"error": "invalid news"})
+                return
+            if not _can_create_case(user):
+                self._send_json(403, {"error": "register before reacting"})
+                return
+            try:
+                with _lock:
+                    added = reactions.toggle(_react_conn(), news_id, user["id"], data.get("reaction"))
+                    counts = reactions.summary(_react_conn(), [news_id], user["id"])[news_id]
+            except reactions.ReactionError as error:
+                self._send_json(error.status, {"error": str(error)})
+                return
+            self._send_json(200, {"ok": True, "added": added, "reactions": counts["counts"], "myReactions": counts["mine"]})
             return
 
         if parsed_path == "/api/plus":

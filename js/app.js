@@ -256,7 +256,7 @@ function homeView() {
       ${top.length ? `<section><div class="section-heading"><h2>بالای جدول</h2><button class="link-btn" data-go="rankings">رتبه‌بندی ${i('chevron-left')}</button></div>
         <div class="top3">${top.map((m, k) => `<button class="top3-card t${k + 1}" data-action="member" data-id="${m.id}">${k === 0 ? `<span class="top3-crown">${i('crown')}</span>` : ''}${avatarHtml(m.name, m.id, 58, 'lg')}<i class="medal m${k + 1}">${toFa(k + 1)}</i><strong>${e(m.name)}</strong><span class="points">${signed(m.final)}</span></button>`).join('')}</div></section>` : ''}
       <section><div class="section-heading"><h2>خبر تازه</h2><button class="link-btn" data-go="news">همه ${i('chevron-left')}</button></div>
-        ${news ? `<button class="news-peek" data-go="news">${avatarHtml(news.author_name, news.author_id, 38)}<span><small>${e(news.author_name || 'ناشناس')}، ${fmtDate(news.created_at)}</small><strong>${e(news.content.length > 120 ? news.content.slice(0, 120) + '…' : news.content)}</strong></span></button>`
+        ${news ? `<button class="news-peek" data-go="news">${avatarHtml(news.author_name, news.author_id, 38)}<span><small>${e(news.author_name || 'ناشناس')}، ${fmtDate(news.created_at)}</small><strong>${e(news.content.length > 120 ? news.content.slice(0, 120) + '…' : news.content)}</strong>${reactSummary(news) ? `<em class="peek-reacts">${reactSummary(news)}</em>` : ''}</span></button>`
           : `<div class="todo-row calm"><span class="todo-text"><strong>هنوز خبری نیست</strong></span><button class="link-btn" data-action="write-news">نوشتن خبر</button></div>`}
       </section>
     </div>`;
@@ -305,7 +305,7 @@ function meView() {
       <button class="settings-row ability-row" data-action="edit-ability"><span><small>توانایی شخصی</small><strong>${e(me.ability || 'یک ویژگی برای خودت بنویس')}</strong></span>${i('chevron-left')}</button>
     </section>
     <section class="surface">
-      <div class="section-heading"><h2>امتیازهای مثبت</h2><strong class="reward-total">${toFa(s.plus)}+</strong></div>
+      <div class="section-heading"><h2>امتیازهای مثبت</h2><strong class="reward-total">${signed(s.plus)}</strong></div>
       <div class="plus-row"><span><b>${toFa(s.warns)}</b><small>اخطار (${toFa(s.warnsLeft)} مانده)</small></span><span><b>${toFa(s.strikes)}</b><small>استرایک (${toFa(s.strikesLeft)} مانده)</small></span></div>
       <p class="form-help">${s.strikesLeft ? `${toFa(toNext)} امتیاز مثبت دیگر تا پاک شدن یک استرایک.` : 'استرایکی نداری 🎉'} هر ۵ امتیاز مثبت یک استرایک، و بعد هر ۳ تا یک اخطار را پاک می‌کند.</p>
     </section>
@@ -337,11 +337,26 @@ function rankingsView() {
     ${rows.map((m, k) => `<button class="rank-row ${m.id === ME_ID ? 'is-me' : ''}" data-action="member" data-id="${m.id}"><span class="rank">${k < 3 ? `<i class="medal m${k + 1}">${toFa(k + 1)}</i>` : toFa(k + 1)}</span>${person(m, m.id === ME_ID ? 'تو' : m.ability ? e(m.ability) : m.username ? `<bdi>@${e(m.username)}</bdi>` : 'عضو برادری')}<strong class="rank-number">${signed(m.final)}</strong><span class="strike-number">${toFa(summarize(m).strikesLeft)}</span></button>`).join('')}</div>`;
 }
 
+const REACTIONS = [
+  { k: 'fire', e: '🔥' }, { k: 'laugh', e: '😂' }, { k: 'heart', e: '❤️' },
+  { k: 'clap', e: '👏' }, { k: 'skull', e: '💀' }, { k: 'lame', t: 'تافهههه' },
+];
+const reactLabel = r => r.t ? `<span class="react-word">${r.t}</span>` : `<span class="react-emoji">${r.e}</span>`;
+function reactBar(n) {
+  const counts = n.reactions || {}, mine = new Set(n.myReactions || []);
+  const chips = REACTIONS.filter(r => counts[r.k] || mine.has(r.k)).map(r =>
+    `<button class="react ${mine.has(r.k) ? 'on' : ''} ${r.k === 'lame' ? 'lame' : ''}" data-action="react" data-news="${n.id}" data-r="${r.k}" aria-pressed="${mine.has(r.k)}">${reactLabel(r)}<b>${toFa(counts[r.k] || 0)}</b></button>`).join('');
+  const open = state.picker === n.id;
+  return `<div class="reacts">${chips}${state.mode === 'live' ? `<button class="react add ${open ? 'on' : ''}" data-action="react-picker" data-news="${n.id}" aria-expanded="${open}" aria-label="واکنش">${i(open ? 'x' : 'plus')}</button>` : ''}</div>
+    ${open ? `<div class="react-picker">${REACTIONS.map(r => `<button class="pick ${mine.has(r.k) ? 'on' : ''} ${r.k === 'lame' ? 'lame' : ''}" data-action="react" data-news="${n.id}" data-r="${r.k}">${reactLabel(r)}</button>`).join('')}</div>` : ''}`;
+}
+const reactSummary = n => REACTIONS.filter(r => (n.reactions || {})[r.k]).slice(0, 3).map(r => `<span>${r.e || r.t} ${toFa(n.reactions[r.k])}</span>`).join('');
+
 function newsView() {
   return `${heading('خبرها', '', state.mode === 'live' ? `<button class="btn primary" data-action="write-news">${i('plus')}نوشتن</button>` : '')}
-    ${state.news.length ? `<div class="news-feed">${state.news.map(n => `<article class="news-item">${person({ id: n.author_id, name: n.author_name || 'ناشناس' }, fmtDateTime(n.created_at))}<p class="news-body">${e(n.content)}</p></article>`).join('')}</div>`
+    ${state.news.length ? `<div class="news-feed">${state.news.map(n => `<article class="news-item">${person({ id: n.author_id, name: n.author_name || 'ناشناس' }, fmtDateTime(n.created_at))}<p class="news-body">${e(n.content)}</p>${reactBar(n)}</article>`).join('')}</div>`
       : empty('newspaper', 'هنوز خبری نیست', 'قرار بعدی یا خبر تازه‌ای داری؟', state.mode === 'live' ? `<button class="btn primary" data-action="write-news">نوشتن خبر</button>` : '')}
-    ${state.plus.feed?.length ? `<section class="plus-feed"><div class="section-heading"><h2>امتیازهای مثبت اخیر</h2></div><div class="surface grouped">${state.plus.feed.slice(0, 10).map(p => `<div class="plus-item">${avatarHtml(p.targetName, p.targetId, 36)}<span><strong>${e(p.targetName || '')}</strong><small>${e(p.giverName || 'ادمین')}${p.reason ? '، «' + e(p.reason) + '»' : ''}</small></span><b>+۱</b></div>`).join('')}</div></section>` : ''}`;
+    ${state.plus.feed?.length ? `<section class="plus-feed"><div class="section-heading"><h2>امتیازهای مثبت اخیر</h2></div><div class="surface grouped">${state.plus.feed.slice(0, 10).map(p => `<div class="plus-item">${avatarHtml(p.targetName, p.targetId, 36)}<span><strong>${e(p.targetName || '')}</strong><small>${e(p.giverName || 'ادمین')}${p.reason ? '، «' + e(p.reason) + '»' : ''}</small></span><b>${signed(1)}</b></div>`).join('')}</div></section>` : ''}`;
 }
 
 /* ---------------------------------------------------------- sheets */
@@ -419,7 +434,7 @@ function memberSheet(id) {
   const STATS = [['iq', 'هوش'], ['comedy', 'طنز'], ['simp', 'سیمپ'], ['retardness', 'ریتاردنس']];
   openSheet('کارت عضو', '', `<div class="member-summary">${avatarHtml(m.name, m.id, 64, 'lg')}<div><h3>${e(m.name)}</h3>${m.username ? `<p><bdi>@${e(m.username)}</bdi></p>` : ''}</div></div>
     ${m.ability ? `<p class="form-help">${e(m.ability)}</p>` : ''}
-    <div class="member-metrics"><div><strong>${signed(s.final)}</strong><small>امتیاز</small></div><div><strong>${toFa(s.plus)}+</strong><small>امتیاز مثبت</small></div><div><strong>${toFa(s.strikesLeft)}</strong><small>استرایک</small></div></div>
+    <div class="member-metrics"><div><strong>${signed(s.final)}</strong><small>امتیاز</small></div><div><strong>${signed(s.plus)}</strong><small>امتیاز مثبت</small></div><div><strong>${toFa(s.strikesLeft)}</strong><small>استرایک</small></div></div>
     ${own ? `<button class="btn soft wide" data-go="me">پروفایل من</button>` : state.mode === 'live' ? `<button class="btn primary wide" data-action="give-plus" data-id="${m.id}">${i('sparkles')}امتیاز برای کار خوب</button>` : ''}
     ${!own && state.mode === 'live' && state.me ? `<details class="rating-details"><summary>نظرت درباره‌ی آمار ${i('chevron-down')}</summary><form id="ratingForm" data-member="${m.id}">
       ${STATS.map(([k, label]) => `<div class="rate-row"><label for="rate-${k}">${label}</label><input type="range" id="rate-${k}" name="${k}" min="0" max="100" value="${mine[k] ?? Math.round(avg[k]?.avg ?? m.ratingAvg?.[k] ?? 50)}"><output id="out-${k}">${toFa(mine[k] ?? Math.round(avg[k]?.avg ?? m.ratingAvg?.[k] ?? 50))}</output></div>`).join('')}
@@ -511,6 +526,30 @@ document.addEventListener('click', async ev => {
   if (a === 'member') memberSheet(Number(el.dataset.id));
   if (a === 'history') { if (sheet().open) sheet().close(); state.caseView = 'history'; showScreen('cases'); }
   if (a === 'case-view') { state.caseView = el.dataset.view; render(); }
+  if (a === 'react-picker') { const id = Number(el.dataset.news); state.picker = state.picker === id ? null : id; render(); }
+  if (a === 'react') {
+    requireMember(async () => {
+      const id = Number(el.dataset.news), key = el.dataset.r;
+      const n = state.news.find(x => x.id === id);
+      if (!n) return;
+      const before = { reactions: { ...(n.reactions || {}) }, myReactions: [...(n.myReactions || [])] };
+      const had = before.myReactions.includes(key);
+      n.reactions = { ...before.reactions, [key]: Math.max(0, (before.reactions[key] || 0) + (had ? -1 : 1)) };
+      if (!n.reactions[key]) delete n.reactions[key];
+      n.myReactions = had ? before.myReactions.filter(k => k !== key) : [...before.myReactions, key];
+      state.picker = null;
+      render();
+      haptic(had ? 'light' : 'medium');
+      if (!had) {
+        const chip = $(`.react[data-news="${id}"][data-r="${key}"]`);
+        chip?.classList.add(key === 'lame' ? 'wobble' : 'popped');
+        if (key === 'lame') showToast('تافهههه!', 'warn');
+      }
+      const { status, body } = await post('/api/news/react', { news_id: id, reaction: key });
+      if (status === 200 && body?.ok) { n.reactions = body.reactions; n.myReactions = body.myReactions; }
+      else { Object.assign(n, before); render(); showToast(errText(body, status), 'bad'); }
+    });
+  }
   if (a === 'theme') { try { localStorage.setItem(THEME_KEY, theme() === 'dark' ? 'light' : 'dark'); } catch (_) { /* ok */ } applyTheme(); if (sheet().open) sheet().close(); render(); }
   if (a === 'vote') {
     requireMember(async () => {

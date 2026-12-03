@@ -70,6 +70,7 @@ class LeagueApi(unittest.TestCase):
         api._conn.close()
         api._conn = None
         api._league_ready = None
+        api._reactions_ready = None
         self.db._conn.close()
         self.temp.cleanup()
 
@@ -145,6 +146,23 @@ class LeagueApi(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/news", {"content": "سلام بچه‌ها"})[0], 200)
         name = api._get_conn().execute("SELECT full_name FROM members WHERE user_id = 101").fetchone()[0]
         self.assertEqual(name, "نام دلخواه")
+
+    def test_news_reactions_toggle(self):
+        status, body = self.request("POST", "/api/news", {"content": "پنجشنبه کافه"})
+        self.assertEqual(status, 200, body)
+        nid = body["id"]
+        self.assertEqual(self.request("POST", "/api/news/react", {"news_id": nid, "reaction": "lame"})[1]["added"], True)
+        self.request("POST", "/api/news/react", {"news_id": nid, "reaction": "lame"}, uid=202)
+        self.request("POST", "/api/news/react", {"news_id": nid, "reaction": "fire"}, uid=202)
+        _, news = self.request("GET", "/api/news")
+        post = next(n for n in news["news"] if n["id"] == nid)
+        self.assertEqual(post["reactions"], {"lame": 2, "fire": 1})
+        self.assertEqual(post["myReactions"], ["lame"])
+        status, body = self.request("POST", "/api/news/react", {"news_id": nid, "reaction": "lame"})
+        self.assertEqual((status, body["added"], body["reactions"]["lame"]), (200, False, 1))
+        self.assertEqual(self.request("POST", "/api/news/react", {"news_id": nid, "reaction": "poop"})[0], 400)
+        self.assertEqual(self.request("POST", "/api/news/react", {"news_id": 99999, "reaction": "fire"})[0], 404)
+        self.assertEqual(self.request("POST", "/api/news/react", {"news_id": nid, "reaction": "fire"}, uid=9999)[0], 403)
 
     def test_large_photo_rejected(self):
         cid = self.request("POST", "/api/league/checkin", {"habit": "water"})[1]["checkinId"]
