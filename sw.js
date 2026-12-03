@@ -2,13 +2,13 @@
    the next open; the cache is only used when the phone is offline. API calls (another
    origin) and anything that isn't a GET are left alone. */
 'use strict';
-const CACHE = 'azizam-shell-v2';
+const CACHE = 'azizam-shell-v3';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest',
   'css/app.css', 'css/league.css',
   'js/config.js', 'js/icons.js', 'js/app.js', 'js/league.js', 'js/snapshot.json',
   'assets/fonts/vazirmatn-arabic-wght-normal.woff2', 'assets/fonts/vazirmatn-latin-wght-normal.woff2',
-  'assets/app-icons/icon-192.png',
+  'assets/app-icons/icon-192.png', 'assets/app-icons/logo-96.png',
 ];
 
 self.addEventListener('install', event => {

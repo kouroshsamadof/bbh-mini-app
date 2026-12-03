@@ -92,6 +92,17 @@ class MemberCases(unittest.TestCase):
         self.assertEqual(case["target_name"], "عضو دوم")
         self.assertEqual(self.db._conn.execute("SELECT COUNT(*) FROM points").fetchone()[0], 0)
 
+    def test_proposer_chooses_voting_length(self):
+        def length(vid):
+            case = self.db.get_strike_vote(vid)
+            return round((cases.parse_time(case["closes_at"]) - cases.parse_time(case["created_at"])).total_seconds() / 60)
+        self.assertEqual(length(self.create()), 5)   # default stays five minutes
+        status, body = self.request("POST", "/api/strike-vote-start", {"target_id": 303, "minutes": 180})
+        self.assertEqual(status, 200, body)
+        self.assertEqual(length(body["vid"]), 180)
+        for bad in (7, 0, -5, "60", True, 99999):
+            self.assertEqual(self.request("POST", "/api/strike-vote-start", {"target_id": 303, "minutes": bad})[0], 400, bad)
+
     def test_unregistered_and_forged_requests_are_rejected(self):
         payload = {"target_id": 202}
         self.assertEqual(self.request("POST", "/api/strike-vote-start", payload, uid=404)[0], 403)
@@ -151,6 +162,78 @@ class MemberCases(unittest.TestCase):
             self.assertEqual(body["votes"], [])
             self.assertEqual(body["history"][0]["winner"], "strike")
         self.assertEqual(self.db._conn.execute("SELECT COUNT(*) FROM points WHERE type = 'strike'").fetchone()[0], 1)
+
+    # ---- appeals: the group can vote to remove the strike a finished case gave
+    def strike_202(self):
+        vid = self.create()   # member 101 opens a case about 202
+        self.request("POST", "/api/strike-vote-vote", {"vid": vid, "vote": "strike"}, uid=303)
+        self.expire(vid)
+        self.request("GET", "/api/strike-votes")
+        return vid
+
+    def strikes_of(self, uid):
+        return self.db._conn.execute("SELECT COUNT(*) FROM points WHERE type = 'strike' AND target_id = ?", (uid,)).fetchone()[0]
+
+    def test_appeal_removes_exactly_the_strike_that_case_gave(self):
+        with self.db._conn:
+            self.db._conn.execute("INSERT INTO points(target_id, target_name, chat_id, type, delta, reason, created_at) "
+                                  "VALUES (202, 'عضو دوم', 0, 'strike', -3, 'older', '2020-01-01T00:00:00+00:00')")
+        orig = self.strike_202()
+        self.assertEqual(self.strikes_of(202), 2)
+        status, body = self.request("POST", "/api/strike-appeal", {"case_id": orig, "reason": "اشتباه شد", "minutes": 15}, uid=202)
+        self.assertEqual(status, 200, body)   # the person with the strike may ask for the appeal...
+        appeal = body["vid"]
+        self.assertEqual(self.request("POST", "/api/strike-vote-vote", {"vid": appeal, "vote": "clear"}, uid=202)[0], 403)   # ...but not vote
+        for uid in (101, 303):
+            self.assertEqual(self.request("POST", "/api/strike-vote-vote", {"vid": appeal, "vote": "clear"}, uid=uid)[0], 200)
+        _, listed = self.request("GET", "/api/strike-votes")
+        self.assertEqual(listed["votes"][0]["appeal_of"], orig)
+        self.expire(appeal)
+        _, listed = self.request("GET", "/api/strike-votes")
+        self.assertEqual(listed["history"][0]["winner"], "clear")
+        self.assertEqual(self.strikes_of(202), 1)
+        left = self.db._conn.execute("SELECT reason FROM points WHERE type = 'strike' AND target_id = 202").fetchone()
+        self.assertEqual(left["reason"], "older")   # the appealed case's strike went, not the older one
+        self.assertEqual(self.request("POST", "/api/strike-appeal", {"case_id": orig}, uid=303)[0], 409)   # one appeal per case
+
+    def test_appeal_of_a_strike_from_before_linking_removes_that_one(self):
+        old = self.strike_202()
+        with self.db._conn:   # as if it was recorded before points.case_id existed
+            self.db._conn.execute("UPDATE points SET case_id = NULL WHERE case_id = ?", (old,))
+        newer = self.strike_202()
+        appeal = self.request("POST", "/api/strike-appeal", {"case_id": old}, uid=303)[1]["vid"]
+        self.request("POST", "/api/strike-vote-vote", {"vid": appeal, "vote": "clear"}, uid=101)
+        self.expire(appeal)
+        self.request("GET", "/api/strike-votes")
+        left = self.db._conn.execute("SELECT case_id FROM points WHERE type = 'strike' AND target_id = 202").fetchall()
+        self.assertEqual([r["case_id"] for r in left], [newer])
+
+    def test_tied_or_silent_appeal_keeps_the_strike(self):
+        orig = self.strike_202()
+        appeal = self.request("POST", "/api/strike-appeal", {"case_id": orig}, uid=303)[1]["vid"]
+        self.request("POST", "/api/strike-vote-vote", {"vid": appeal, "vote": "clear"}, uid=101)
+        self.request("POST", "/api/strike-vote-vote", {"vid": appeal, "vote": "strike"}, uid=303)
+        self.expire(appeal)
+        _, listed = self.request("GET", "/api/strike-votes")
+        self.assertEqual(listed["history"][0]["winner"], "strike")
+        self.assertEqual(self.strikes_of(202), 1)
+        self.assertEqual(self.db._conn.execute("SELECT COUNT(*) FROM points").fetchone()[0], 1)   # no extra strike added
+
+    def test_only_finished_strike_verdicts_can_be_appealed(self):
+        open_case = self.create()
+        self.assertEqual(self.request("POST", "/api/strike-appeal", {"case_id": open_case})[0], 409)
+        self.assertEqual(self.request("POST", "/api/strike-appeal", {"case_id": 9999})[0], 404)
+        self.assertEqual(self.request("POST", "/api/strike-appeal", {"case_id": "1"})[0], 400)
+        self.expire(open_case)
+        self.request("GET", "/api/strike-votes")   # closes with no votes: nothing to appeal
+        self.assertEqual(self.request("POST", "/api/strike-appeal", {"case_id": open_case})[0], 409)
+        orig = self.strike_202()
+        self.assertEqual(self.request("POST", "/api/strike-appeal", {"case_id": orig, "minutes": 7})[0], 400)
+        self.assertEqual(self.request("POST", "/api/strike-appeal", {"case_id": orig}, uid=404)[0], 403)
+        appeal = self.request("POST", "/api/strike-appeal", {"case_id": orig})[1]["vid"]
+        self.expire(appeal)
+        self.request("GET", "/api/strike-votes")
+        self.assertEqual(self.request("POST", "/api/strike-appeal", {"case_id": appeal})[0], 409)   # no appeal of an appeal
 
     def test_no_votes_do_not_punish_anyone(self):
         vid = self.create()

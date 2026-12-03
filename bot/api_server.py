@@ -11,6 +11,7 @@ Endpoints:
   GET  /api/me           → اطلاعات کاربر فعلی
   GET  /api/news         → خبر روز فعال
   GET  /api/strike-votes → رأی‌گیری‌های استرایک فعال
+  POST /api/strike-appeal → رأی‌گیری برای پاک کردن استرایکِ یک پرونده‌ی تمام‌شده (تجدیدنظر)
   POST /api/auth/start   → ورود نسخه‌ی خانه (بیرون از تلگرام): کد + لینک ربات
   POST /api/auth/poll    → پس از تأیید در ربات، توکن نشست می‌دهد
   POST /api/auth/logout  → خروج و باطل کردن توکن
@@ -27,7 +28,7 @@ import sqlite3
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import parse_qsl
 
 from dotenv import load_dotenv
@@ -177,6 +178,7 @@ def _get_conn():
             _conn.execute("PRAGMA busy_timeout=5000")
             _migrate_news_schema(_conn)
             web_auth.ensure_schema(_conn)
+            strike_cases.ensure_schema(_conn)
     return _conn
 
 
@@ -837,15 +839,49 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(reason, str) or len(reason.strip()) > 500:
                 self._send_json(400, {"error": "reason must be at most 500 characters"})
                 return
+            minutes = data.get("minutes", 5)
+            if isinstance(minutes, bool) or minutes not in strike_cases.CASE_MINUTES:
+                self._send_json(400, {"error": "invalid duration"})
+                return
             if not _can_create_case(user):
                 self._send_json(403, {"error": "register before creating a case"})
                 return
             get_strike_votes(0, user["id"])
             try:
                 with _lock:
+                    now = strike_cases.utc_now()
                     vid = strike_cases.create_case(
                         _get_conn(), 0, target_id, user["id"],
                         (user["first_name"] + " " + user["last_name"]).strip(), reason.strip() or None,
+                        now=now, closes_at=strike_cases.timestamp(now + timedelta(minutes=minutes)),
+                    )
+            except strike_cases.CaseError as error:
+                self._send_json(error.status, {"error": str(error), "vid": error.case_id})
+                return
+            self._send_json(200, {"ok": True, "vid": vid})
+            return
+
+        if parsed_path == "/api/strike-appeal":
+            case_id, reason, minutes = data.get("case_id"), data.get("reason") or "", data.get("minutes", 5)
+            if not isinstance(case_id, int) or isinstance(case_id, bool) or case_id <= 0:
+                self._send_json(400, {"error": "invalid case"})
+                return
+            if not isinstance(reason, str) or len(reason.strip()) > 500:
+                self._send_json(400, {"error": "reason must be at most 500 characters"})
+                return
+            if isinstance(minutes, bool) or minutes not in strike_cases.CASE_MINUTES:
+                self._send_json(400, {"error": "invalid duration"})
+                return
+            if not _can_create_case(user):
+                self._send_json(403, {"error": "register before creating a case"})
+                return
+            get_strike_votes(0, user["id"])   # settle due cases first
+            try:
+                with _lock:
+                    now = strike_cases.utc_now()
+                    vid = strike_cases.create_appeal(
+                        _get_conn(), case_id, user["id"], (user["first_name"] + " " + user["last_name"]).strip(),
+                        reason.strip() or None, now=now, closes_at=strike_cases.timestamp(now + timedelta(minutes=minutes)),
                     )
             except strike_cases.CaseError as error:
                 self._send_json(error.status, {"error": str(error), "vid": error.case_id})

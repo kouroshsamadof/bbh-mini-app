@@ -1311,7 +1311,7 @@ def strike_vote_view(j, strikes: int, clears: int, voters: int) -> str:
     )
     lines.append(f"👥 رأی‌دهندگان: {ftext.fa_digits(voters)} نفر")
     lines.append("")
-    lines.append(f"🟦 رأی‌گیری باز است ({ftext.fa_digits(STRIKE_VOTE_MINUTES)} دقیقه)")
+    lines.append("🟦 رأی‌گیری باز است")   # length varies: cases from the app choose 5 min to 1 day
     lines.append(timing)
     lines.append("(خودِ فرد نمی‌تواند رأی دهد؛ رأی تا بسته شدن قابل تغییر است.)")
     return "\n".join(lines)
