@@ -17,6 +17,34 @@ const league = {
 };
 
 const lgEsc = s => escapeHtml(s == null ? '' : s);
+
+/* Kickoff = 00:00 on the season's first day, in the league's time zone (from the server). */
+function lgTzOffset(tz, date) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(date);
+    const g = t => Number(parts.find(x => x.type === t).value);
+    return Date.UTC(g('year'), g('month') - 1, g('day'), g('hour'), g('minute'), g('second')) - date.getTime();
+  } catch (e) { return 3 * 3600e3; }
+}
+function lgKickoff(d) {
+  if (!d || !d.signup) return null;
+  const [y, m, dd] = d.signup.startsOn.split('-').map(Number);
+  const guess = Date.UTC(y, m - 1, dd);
+  return guess - lgTzOffset(d.timezone || 'Europe/Istanbul', new Date(guess));
+}
+function lgCountdown(ms) {
+  const left = Math.max(0, Math.round((ms - Date.now()) / 1000));
+  if (!left) return 'در حال شروع…';
+  const days = Math.floor(left / 86400), h = Math.floor(left % 86400 / 3600), mnt = Math.floor(left % 3600 / 60), sec = left % 60;
+  if (days) return `${toFa(days)} روز و ${toFa(h)} ساعت`;
+  return `${toFa(h)}:${toFa(String(mnt).padStart(2, '0'))}:${toFa(String(sec).padStart(2, '0'))}`;
+}
+/* Same order the server uses to pick the habits: most votes first, then pool order. */
+function lgLeading(d) {
+  const sg = d.signup, pool = d.habitPool.map(h => h.key);
+  return new Set(pool.filter(k => (sg.tally[k] || 0) > 0)
+    .sort((a, b) => (sg.tally[b] || 0) - (sg.tally[a] || 0) || pool.indexOf(a) - pool.indexOf(b)).slice(0, 5));
+}
 const lgSigned = v => '\u2066' + (v > 0 ? '+' : v < 0 ? '−' : '') + toFa(Math.abs(v)) + '\u2069';
 const lgName = id => {
   const m = (MEMBERS || []).find(x => x.id === id);
@@ -122,8 +150,8 @@ function renderLeague() {
   const parts = [];
   const title = s ? `لیگ ${lgEsc(s.label)}` : d.signup ? `لیگ ${lgEsc(d.signup.label)}` : 'لیگ ماهانه';
   const sub = s && s.phase === 'active'
-    ? `روز ${toFa(s.day)} از ${toFa(s.days)}${s.doublePoints ? ' · امتیازها دو برابر ' : ''}`
-    : s && s.phase === 'finished' ? 'فصل تمام شد' : d.signup ? 'ثبت‌نام باز است' : 'فصل بعدی به‌زودی';
+    ? `روز ${toFa(s.day)} از ${toFa(s.days)}${s.doublePoints ? '، امتیازها دو برابر ' : ''}`
+    : s && s.phase === 'finished' ? 'فصل تمام شد' : d.signup ? `شروع فصل تا <span data-kickoff="${lgKickoff(d)}">${lgCountdown(lgKickoff(d))}</span>` : 'فصل بعدی به‌زودی';
   parts.push(`<div class="lg-hero">
     <div><div class="lg-hero-title">${i('flame')}${title}</div><div class="lg-hero-sub">${sub}</div></div>
     <button class="lg-help" data-lg="intro" aria-label="لیگ چطور کار می‌کند؟">؟</button>
@@ -151,23 +179,35 @@ function renderLeague() {
 function signupCard(d) {
   const sg = d.signup;
   const mine = new Set(sg.myVotes || []);
+  const leading = lgLeading(d);
+  const kickoff = lgKickoff(d);
+  const need = Math.max(0, sg.minPlayers - sg.participants.length);
   const people = sg.participants.map(p => avatarHtml(p.name || '؟', p.userId, 34)).join('');
+  const names = d.habitPool.filter(h => mine.has(h.key)).map(h => h.name);
   const habits = d.habitPool.map(h => {
-    const on = mine.has(h.key);
+    const on = mine.has(h.key), lead = leading.has(h.key);
     const count = sg.tally[h.key] || 0;
-    return `<button class="lg-vote ${on ? 'on' : ''}" data-lg="vote" data-habit="${h.key}" aria-pressed="${on}">
+    return `<button class="lg-vote ${on ? 'on' : ''} ${lead ? 'lead' : ''}" data-lg="vote" data-habit="${h.key}" aria-pressed="${on}">
       ${lgEmoji(h.key)}
-      <span class="lg-vote-text"><b>${lgEsc(h.name)}</b><small>${lgEsc(h.hint || '')}</small></span>
-      <span class="lg-count">${toFa(count)} رأی</span>
+      <span class="lg-vote-text"><b>${lgEsc(h.name)}</b><small>${on ? `${i('check')}رأی تو ثبت شده` : lgEsc(h.hint || '')}</small></span>
+      <span class="lg-count">${lead ? `<i>${i('trophy')}</i>` : ''}${toFa(count)} رأی</span>
     </button>`;
   }).join('');
   return `<div class="card lg-signup">
-    <div class="card-head"><h2>ثبت‌نام لیگ ${lgEsc(sg.label)}</h2><span class="chip">${toFa(sg.participants.length)} نفر</span></div>
-    <p class="hint">فقط کسانی که ثبت‌نام کنند در لیگ این ماه هستند (حداقل ${toFa(sg.minPlayers)} نفر). ثبت‌نام تا شروع ماه باز است.</p>
+    <div class="lg-kickoff">
+      <span class="lg-kick-ic">${i('clock-3')}</span>
+      <span class="lg-kick-text"><small>شروع فصل ${lgEsc(sg.label)}</small><b data-kickoff="${kickoff}">${lgCountdown(kickoff)}</b></span>
+      <span class="lg-ready ${need ? '' : 'ok'}">${need ? `${toFa(need)} نفر دیگر لازم است` : `${i('check')}آماده‌ی شروع`}</span>
+    </div>
+    <p class="hint">ساعت ۰۰:۰۰ همان روز، ۵ عادتِ پررأی قفل می‌شوند، دوئل‌های هفته‌ی اول چیده می‌شود و تیک‌زدن شروع می‌شود.</p>
+    <div class="card-head"><h2>بازیکن‌ها</h2><span class="chip">${toFa(sg.participants.length)} نفر</span></div>
     <div class="lg-people">${people || '<span class="hint">هنوز کسی ثبت‌نام نکرده.</span>'}</div>
-    <button class="btn ${sg.joined ? '' : 'primary'} lg-wide" data-lg="${sg.joined ? 'leave' : 'join'}">${sg.joined ? 'انصراف از لیگ این ماه' : 'من هستم، ثبت‌نامم کن'}</button>
-    <div class="card-head lg-sub-head"><h2>عادت‌های این ماه</h2><span class="chip">${toFa(mine.size)} از ۵</span></div>
-    <p class="hint">تا ۵ عادت انتخاب کن؛ ۵ عادتِ پررأی، عادت‌های این ماه می‌شوند. رأی دادن یعنی ثبت‌نام.</p>
+    ${sg.joined
+      ? `<div class="lg-saved">${i('check-check')}<span><b>ثبت‌نام کرده‌ای و رأی‌هایت ذخیره شده</b><small>${names.length ? 'رأی‌های تو: ' + lgEsc(names.join('، ')) : 'هنوز عادتی انتخاب نکرده‌ای — پایین انتخاب کن.'}</small></span></div>
+         <button class="link-btn lg-leave" data-lg="leave">انصراف از لیگ این ماه</button>`
+      : `<button class="btn primary lg-wide" data-lg="join">من هستم، ثبت‌نامم کن</button>`}
+    <div class="card-head lg-sub-head"><h2>عادت‌های این ماه</h2><span class="chip">${toFa(mine.size)} از ۵ انتخاب تو</span></div>
+    <p class="hint">تا ۵ عادت انتخاب کن؛ هر انتخاب همان لحظه ذخیره می‌شود. ${i('trophy')} یعنی الان جزو ۵ تای برنده است.</p>
     <div class="lg-votes">${habits}</div>
   </div>`;
 }
@@ -191,7 +231,7 @@ function todayCard(s) {
   }).join('');
   const pct = s.habits.length ? Math.round(done.size / s.habits.length * 100) : 0;
   return `<div class="card lg-today">
-    <div class="card-head"><h2>امروز</h2><span class="chip">${myRow ? `${i('flame')}${toFa(myRow.streak)} · ${lgSigned(myRow.points)}` : ''}</span></div>
+    <div class="card-head"><h2>امروز</h2><span class="chip">${myRow ? `${i('flame')}${toFa(myRow.streak)}، ${lgSigned(myRow.points)}` : ''}</span></div>
     <div class="lg-bar"><span style="width:${pct}%"></span></div>
     <div class="lg-habits">${tiles}</div>
     <div class="lg-freeze">${mine.frozenToday
@@ -207,7 +247,7 @@ function duelCard(s) {
   const total = d.myPoints + d.theirPoints;
   const share = total ? Math.round(d.myPoints / total * 100) : 50;
   return `<div class="card lg-duel">
-    <div class="card-head"><h2>دوئل هفتهٔ ${toFa(d.week)}</h2><span class="chip">${toFa(Math.max(0, d.daysLeft))} روز مانده · برنده +۳۰</span></div>
+    <div class="card-head"><h2>دوئل هفتهٔ ${toFa(d.week)}</h2><span class="chip">${toFa(Math.max(0, d.daysLeft))} روز مانده، برنده +۳۰</span></div>
     <div class="lg-duel-body">
       <div class="lg-side ${d.myPoints > d.theirPoints ? 'lead' : ''}">${avatarHtml(lgName(ME_ID), ME_ID, 48)}<b>شما</b><strong>${toFa(d.myPoints)}</strong></div>
       <div class="lg-vs">${i('swords')}</div>
@@ -223,14 +263,14 @@ function capsCard(s) {
     const own = c.ownerId === ME_ID;
     const can = s.joined && !own;
     const votes = can ? `<div class="lg-cap-vote">
-        <button class="btn ${c.myVote === 'real' ? 'primary' : ''}" data-lg="capvote" data-cap="${c.id}" data-vote="real">واقعیه · ${toFa(c.real)}</button>
-        <button class="btn lg-danger ${c.myVote === 'cap' ? 'on' : ''}" data-lg="capvote" data-cap="${c.id}" data-vote="cap">کپه · ${toFa(c.cap)}</button>
-      </div>` : `<p class="hint">${own ? 'دربارهٔ توست؛ رأی نمی‌دهی. ' : ''}${toFa(c.real)} واقعی · ${toFa(c.cap)} کپ</p>`;
+        <button class="btn ${c.myVote === 'real' ? 'primary' : ''}" data-lg="capvote" data-cap="${c.id}" data-vote="real">واقعیه، ${toFa(c.real)}</button>
+        <button class="btn lg-danger ${c.myVote === 'cap' ? 'on' : ''}" data-lg="capvote" data-cap="${c.id}" data-vote="cap">کپه، ${toFa(c.cap)}</button>
+      </div>` : `<p class="hint">${own ? 'دربارهٔ توست؛ رأی نمی‌دهی. ' : ''}${toFa(c.real)} واقعی، ${toFa(c.cap)} کپ</p>`;
     return `<div class="lg-cap">
       <div class="lg-cap-head">${avatarHtml(c.ownerName || '؟', c.ownerId, 38)}<div><b>${lgEsc(c.ownerName || '')}</b><small>${lgEsc(c.raisedByName || '')} می‌گوید «${lgEmoji(c.habit)} ${lgEsc(habitName(s, c.habit))}» کپه</small></div></div>
       ${c.hasPhoto ? `<img class="lg-cap-photo" data-photo="${c.checkinId}" alt="عکس اثبات" />` : `<p class="hint">${i('camera')}بدون عکس</p>`}
       ${votes}
-      <div class="lg-cap-foot">مساوی = تیک می‌ماند · <span data-closes="${lgEsc(c.closesAt)}">—</span></div>
+      <div class="lg-cap-foot">مساوی = تیک می‌ماند، <span data-closes="${lgEsc(c.closesAt)}">—</span></div>
     </div>`;
   }).join('');
   return `<div class="card lg-caps"><div class="card-head"><h2>${i('circle-alert')}کپه یا واقعی؟</h2></div>${rows}</div>`;
@@ -320,13 +360,14 @@ function renderHomeLeague() {
     const today = (s.me && s.me.today) || [];
     const done = new Set(today.map(t => t.habit));
     const pct = s.habits.length ? done.size / s.habits.length : 0;
-    line = `رتبه‌ی ${toFa(pos)} از ${toFa(s.standings.length)} · امروز ${toFa(done.size)} از ${toFa(s.habits.length)}`;
+    line = `رتبه‌ی ${toFa(pos)} از ${toFa(s.standings.length)}، امروز ${toFa(done.size)} از ${toFa(s.habits.length)}`;
     ring = `<span class="lt-ring" style="--p:${pct}"><b>${toFa(done.size)}/${toFa(s.habits.length)}</b></span>`;
     habits = `<div class="lt-habits">${s.habits.map(h => `<button class="hh ${done.has(h.key) ? 'on' : ''}" data-lg="${done.has(h.key) ? 'uncheck' : 'check'}" data-habit="${h.key}" aria-pressed="${done.has(h.key)}">${lgEmoji(h.key)}<small>${lgEsc(h.name)}</small></button>`).join('')}</div>`;
-  } else if (d.signup && !d.signup.joined) line = 'ثبت‌نام لیگ باز است — بیا تو!';
-  else if (d.signup) line = 'ثبت‌نام کردی؛ عادت‌ها را انتخاب کن';
+  } else if (d.signup && !d.signup.joined) line = `ثبت‌نام باز است، شروع تا <span data-kickoff="${lgKickoff(d)}">${lgCountdown(lgKickoff(d))}</span>`;
+  else if (d.signup) line = `ثبت‌نامت ثبت شده، شروع تا <span data-kickoff="${lgKickoff(d)}">${lgCountdown(lgKickoff(d))}</span>`;
   else if (s && s.phase === 'finished') line = 'فصل تمام شد — ببین کی آبجو می‌خرد';
   else line = 'این ماه عضو لیگ نیستی';
+  setTimeout(startLeagueTimer, 0);
   el.innerHTML = `<section class="lt-card"><button class="lt-head" data-lg="open">${ring || `<span class="lt-flame">${i('flame')}</span>`}<span class="lt-title"><small>لیگ ${lgEsc((s || d.signup).label)}</small><strong>${line}</strong></span>${i('chevron-left')}</button>${habits}</section>`;
 }
 
@@ -409,15 +450,24 @@ async function uploadPhoto(checkinId, file) {
 function startLeagueTimer() {
   clearInterval(league.timer);
   const tick = () => {
-    const els = document.querySelectorAll('#leagueBox [data-closes]');
-    if (!els.length) { clearInterval(league.timer); return; }
-    let expired = false;
-    els.forEach(el => {
+    const caps = document.querySelectorAll('#leagueBox [data-closes]');
+    const kicks = document.querySelectorAll('[data-kickoff]');
+    if (!caps.length && !kicks.length) { clearInterval(league.timer); return; }
+    let reload = false;
+    caps.forEach(el => {
       const left = Math.max(0, Math.round((new Date(el.dataset.closes) - Date.now()) / 1000));
       el.textContent = left ? `${toFa(Math.floor(left / 60))}:${toFa(String(left % 60).padStart(2, '0'))} مانده` : 'تمام شد';
-      if (!left) expired = true;
+      if (!left) reload = true;
     });
-    if (expired && !league.busy) { clearInterval(league.timer); setTimeout(async () => { await loadLeague(); renderLeague(); }, 1500); }
+    kicks.forEach(el => {
+      const ms = Number(el.dataset.kickoff);
+      el.textContent = lgCountdown(ms);
+      if (ms && Date.now() > ms + 5000) reload = true;
+    });
+    if (reload && !league.busy) {
+      clearInterval(league.timer);
+      setTimeout(async () => { await loadLeague(); renderLeague(); startLeagueTimer(); }, 2500);
+    }
   };
   tick();
   league.timer = setInterval(tick, 1000);
@@ -482,7 +532,11 @@ document.addEventListener('click', async e => {
     if (mine.has(key)) mine.delete(key);
     else if (mine.size >= 5) { showToast('حداکثر ۵ عادت؛ اول یکی را بردار.'); return; }
     else mine.add(key);
-    await leagueAction('/api/league/vote-habits', { habits: [...mine] });
+    const ok = await leagueAction('/api/league/vote-habits', { habits: [...mine] });
+    if (ok) {
+      showToast(mine.has(key) ? `رأی‌ات ذخیره شد، ${toFa(mine.size)} از ۵` : `رأی برداشته شد، ${toFa(mine.size)} از ۵`);
+      if (mine.has(key) && window.burst) burst(document.querySelector(`[data-lg="vote"][data-habit="${key}"]`), ['#1cb0f6', '#58cc02', '#ffc800']);
+    }
   }
   if (a === 'check') {
     const ok = await leagueAction('/api/league/checkin', { habit: el.dataset.habit });
