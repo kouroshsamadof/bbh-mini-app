@@ -1,174 +1,36 @@
-<!DOCTYPE html>
-<html lang="fa" dir="rtl">
+<!doctype html>
+<html lang="fa" dir="rtl" data-theme="dark">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#ffffff" />
-  <title>AZIZ MINI — پنل برادری BBH</title>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="theme-color" content="#131f24">
+  <title>عزیزم</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🏆</text></svg>" />
-  <link rel="stylesheet" href="css/style.css?v=20261203-permissions" />
-  <link rel="stylesheet" href="css/league.css?v=20261203-league" />
+  <link rel="stylesheet" href="css/app.css?v=20261203-live1">
+  <link rel="stylesheet" href="css/league.css?v=20261203-live1">
 </head>
 <body>
-  <!-- سربرگ -->
-  <header class="topbar">
-    <div class="user-chip">
-      <div class="avatar" id="topAvatar">؟</div>
-      <div class="user-meta">
-        <div class="user-name" id="topName">عضو برادری</div>
-        <div class="user-rank" id="topRank">رتبه: —</div>
-      </div>
-    </div>
-    <div class="plus-chip" title="امتیاز مثبت‌های شما">
-      <span class="plus-num" id="topPlus">۰</span>
-      <small> پلاس</small>
+  <header class="app-header">
+    <div class="header-inner">
+      <button class="brand" data-go="home" aria-label="عزیزم، خانه"><span class="brand-symbol" id="brandIcon"></span><span class="brand-text">عزیزم</span></button>
+      <button class="menu-toggle" data-action="menu" type="button" aria-haspopup="dialog"><span>منو</span><span id="menuChevron"></span></button>
     </div>
   </header>
-
-  <!-- صفحات -->
-  <main id="screens">
-    <div id="offlineBar" class="offline-bar" style="display:none">⚠️ اتصال به دیتابیس ربات برقرار نشد — اطلاعات فقط تا روشن شدن سرور نمایش داده می‌شود.</div>
-
-    <!-- خانه -->
-    <section class="screen active" id="screen-home">
-      <div class="hero-card">
-        <div class="hero-badge">🏅 برادری BBH</div>
-        <h1 class="hero-title">پنل امتیاز اعضا</h1>
-        <p class="hero-sub">همان آمار و دادگاه و رتبه‌بندی ربات — این‌جا بدون تایپ، با دکمه‌ها.</p>
-      </div>
-
-      <div class="points-card">
-        <div class="points-score">
-          <div class="score-num" id="heroFinal">+۰</div>
-          <div class="score-label">امتیاز نهایی شما</div>
-        </div>
-        <div class="points-breakdown">
-          <div class="pb-item"><span class="pb-ic green">🟢</span><b id="heroPlus">۰</b><small>پلاس</small></div>
-          <div class="pb-item"><span class="pb-ic yellow">🟡</span><b id="heroWarn">۰</b><small>اخطار</small></div>
-          <div class="pb-item"><span class="pb-ic red">🔴</span><b id="heroStrike">۰</b><small>استرایک</small></div>
-        </div>
-      </div>
-
-      <div id="homeLeague" hidden></div>
-
-      <div class="card">
-        <div class="card-head">
-          <h2>🥇 رتبه‌ی شما</h2>
-          <button class="link-btn" data-nav="rankings">همه‌ی جدول ›</button>
-        </div>
-        <div class="rank-preview" id="homeRankPreview"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <h2>📊 پیش‌نمایش آمار</h2>
-          <button class="link-btn" data-nav="stats">جزئیات و توانایی ›</button>
-        </div>
-        <div id="homeStatsPreview" class="stat-preview"></div>
-      </div>
-    </section>
-
-    <!-- آمار -->
-    <section class="screen" id="screen-stats">
-      <div class="card">
-        <div class="card-head">
-          <h2>📊 آمار <b id="statsName">من</b></h2>
-          <span class="chip">۰ تا ۱۰۰</span>
-        </div>
-        <div class="ability-banner" id="abilityBanner"></div>
-        <div class="bar-list" id="statsBars"></div>
-      </div>
-
-      <div class="card">
-        <div class="card-head">
-          <h2>🌟 توانایی شخصی من</h2>
-        </div>
-        <p class="hint">توانایی خودتان را بنویسید؛ همیشه خط اول آمار شما و با نوار ۱۰۰٪ نمایش داده می‌شود.</p>
-        <div class="ability-row">
-          <textarea id="abilityInput" class="soft-field" maxlength="48" rows="1" placeholder="مثلاً: کارتر خشم‌آلود" autocomplete="off"></textarea>
-          <button class="btn primary" id="saveAbilityBtn">ثبت</button>
-        </div>
-        <div class="char-counter"><span id="abilityCounter">۰ / ۴۸</span></div>
-        <div class="save-note" id="abilityNote"></div>
-      </div>
-    </section>
-
-    <!-- لیگ ماهانه -->
-    <section class="screen" id="screen-league">
-      <div id="leagueBox"></div>
-    </section>
-
-    <!-- رتبه‌بندی -->
-    <section class="screen" id="screen-rankings">
-      <div class="rank-list" id="rankingList"></div>
-      <div class="rank-you" id="rankingYou"></div>
-    </section>
-
-    <!-- خبر روز -->
-    <section class="screen" id="screen-news">
-      <div class="card">
-        <div class="card-head">
-          <h2>📢 خبرها</h2>
-          <button class="link-btn" data-nav="home">بازگشت به خانه</button>
-        </div>
-        <div id="newsBox"></div>
-      </div>
-      <div class="card">
-        <div class="card-head">
-          <h2>✍️ نوشتن خبر</h2>
-        </div>
-        <div class="news-write">
-          <textarea id="newsContentInput" class="soft-field" rows="3" placeholder="متن خبر را بنویسید..." autocomplete="off"></textarea>
-          <button class="btn primary" id="postNewsBtn" onclick="handleNewsPost()">📢 ثبت خبر</button>
-          <div class="save-note" id="newsPostNote"></div>
-        </div>
-      </div>
-    </section>
-
-    <!-- رأی‌گیری استرایک -->
-    <section class="screen" id="screen-strike">
-      <div class="card">
-        <div class="card-head">
-          <h2>🔴 مدیریت استرایک</h2>
-          <button class="link-btn" data-nav="home">بازگشت به خانه</button>
-        </div>
-        <div id="strikeVoteBox"></div>
-      </div>
-      <div class="card" id="strikeActionsCard">
-        <div class="card-head">
-          <h2>ثبت پرونده برای رأی‌گیری</h2>
-        </div>
-        <div class="strike-actions">
-          <select id="strikeTargetSelect" class="strike-select">
-            <option value="">-- انتخاب عضو --</option>
-          </select>
-          <textarea id="strikeReasonInput" class="soft-field" rows="1" placeholder="دلیل (اختیاری)" autocomplete="off"></textarea>
-          <div class="strike-action-btns">
-            <button class="btn primary" id="startStrikeVoteBtn">🔴 شروع رأی‌گیری</button>
-            <button class="btn" id="removeStrikeBtn">🟢 حذف یک استرایک</button>
-            <button class="btn" id="clearStrikesBtn">🧹 پاک کردن همه</button>
-          </div>
-          <div class="save-note" id="strikeActionNote"></div>
-        </div>
-      </div>
-    </section>
-
-  </main>
-
-  <!-- نوار پایین -->
-  <nav class="bottomnav">
-    <button class="nav-btn active" data-screen="home"><span>🏠</span>خانه</button>
-    <button class="nav-btn" data-screen="league"><span>🔥</span>لیگ</button>
-    <button class="nav-btn" data-screen="rankings"><span>🏆</span>رتبه‌بندی</button>
-    <button class="nav-btn" data-screen="news"><span>📢</span>خبر</button>
-    <button class="nav-btn" data-screen="strike"><span>🔴</span>استرایک</button>
+  <div class="status-bar" id="statusBar" hidden></div>
+  <main id="content" tabindex="-1"></main>
+  <nav class="main-nav" aria-label="صفحه‌های اصلی">
+    <button class="nav-btn" data-screen="home"><span class="nav-ic" data-icon="house"></span><span>خانه</span></button>
+    <button class="nav-btn" data-screen="cases"><span class="nav-ic" data-icon="scale"></span><span>پرونده‌ها</span><span class="nav-dot" id="caseBadge" hidden></span></button>
+    <button class="nav-btn" data-screen="league"><span class="nav-ic" data-icon="flame"></span><span>لیگ</span></button>
+    <button class="nav-btn" data-screen="me"><span class="nav-ic" data-icon="user-round"></span><span>من</span></button>
   </nav>
+  <dialog id="sheet" aria-labelledby="sheetTitle"><div id="sheetBody"></div></dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <div class="toast" id="toast"></div>
-
-<script src="js/config.js?v=2"></script>
-<script src="js/app.js?v=20261203-permissions"></script>
-<script src="js/league.js?v=20261203-league"></script>
+  <script src="js/config.js?v=3"></script>
+  <script src="js/icons.js?v=20261203-live1"></script>
+  <script src="js/app.js?v=20261203-live1"></script>
+  <script src="js/league.js?v=20261203-live1"></script>
 </body>
 </html>
