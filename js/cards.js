@@ -6,10 +6,10 @@
    fap.js (fap, loadFap). */
 'use strict';
 const RARITY = {
-  common: { fa: 'معمولی', gem: '●', rain: ['💧'] },
-  rare: { fa: 'کمیاب', gem: '◆', rain: ['💎', '💧'] },
-  epic: { fa: 'حماسی', gem: '✦', rain: ['🔮', '✨', '💜'] },
-  legendary: { fa: 'افسانه‌ای', gem: '★', rain: ['👑', '🌟', '✨', '💛'] },
+  common: { fa: 'Common', gem: '●', rain: ['💧'] },
+  rare: { fa: 'Rare', gem: '◆', rain: ['💎', '💧'] },
+  epic: { fa: 'Epic', gem: '✦', rain: ['🔮', '✨', '💜'] },
+  legendary: { fa: 'Legendary', gem: '★', rain: ['👑', '🌟', '✨', '💛'] },
 };
 const RARITY_ORDER = ['legendary', 'epic', 'rare', 'common'];
 const cards = { filter: 'all', open: null, flipped: false };
@@ -21,7 +21,7 @@ function cardHtml(p, total, opts = {}) {
   const r = RARITY[p.rarity] || RARITY.common;
   const owners = p.owners || [];
   const front = `<div class="tc-face tc-front">
-      <div class="tc-top"><b>${e(p.name)}</b><span>${r.gem} ${r.fa}</span></div>
+      <div class="tc-top"><b>${e(p.name)}</b><span class="tc-rarity"><bdi>${r.fa} ${r.gem}</bdi></span></div>
       <div class="tc-art"><i class="tc-rays"></i><span class="tc-emoji">${p.emoji}</span></div>
       <div class="tc-type"><span>نوع: جق 💦</span><span>#${toFa(String(p.number).padStart(2, '0'))}</span></div>
       <div class="tc-text"><b>${e(p.how)}</b><em>«${e(p.flavor || '')}»</em></div>
@@ -31,7 +31,7 @@ function cardHtml(p, total, opts = {}) {
   const back = `<div class="tc-face tc-back">
       <div class="tc-back-ring"><span>💦</span></div>
       <b>جق‌شمار</b><small>BBH Brotherhood</small>
-      ${opts.big && p.got ? `<div class="tc-back-info"><span>${r.fa}</span><span>${owners.length ? e(owners.join('، ')) : '—'}</span></div>` : ''}
+      ${opts.big && p.got ? `<div class="tc-back-info"><span><bdi>${r.fa}</bdi></span><span>${owners.length ? e(owners.join('، ')) : '—'}</span></div>` : ''}
       ${!p.got ? `<div class="tc-lock">🔒<small>${e(p.how)}</small></div>` : ''}
       <i class="tc-glare"></i>
     </div>`;
@@ -47,21 +47,18 @@ function cardsView() {
   const total = list.length, got = list.filter(p => p.got);
   const counts = RARITY_ORDER.map(r => {
     const all = list.filter(p => p.rarity === r);
-    return `<span class="tc-count r-${r}"><i>${RARITY[r].gem}</i>${RARITY[r].fa}<b>${toFa(all.filter(p => p.got).length)}/${toFa(all.length)}</b></span>`;
+    return `<span class="tc-count r-${r}"><i>${RARITY[r].gem}</i><bdi>${RARITY[r].fa}</bdi><b>${toFa(all.filter(p => p.got).length)}/${toFa(all.length)}</b></span>`;
   }).join('');
   const shown = list.filter(p => cards.filter === 'all' || p.rarity === cards.filter);
-  const tabs = [['all', 'همه']].concat(RARITY_ORDER.map(r => [r, RARITY[r].fa]))
+  const tabs = [['all', 'All']].concat(RARITY_ORDER.map(r => [r, RARITY[r].fa]))
     .map(([k, l]) => `<button class="tc-tab ${cards.filter === k ? 'on' : ''} ${k !== 'all' ? 'r-' + k : ''}" data-tc="filter" data-k="${k}">${l}</button>`).join('');
-  const collectors = d.board.slice().sort((a, b) => (b.cardScore || 0) - (a.cardScore || 0)).filter(c => c.cardScore)
-    .map((c, k) => `<div class="tc-collector ${c.userId === ME_ID ? 'you' : ''}"><span class="tc-pos">${['🥇', '🥈', '🥉'][k] || toFa(k + 1)}</span><b>${e(c.name)}</b><span class="tc-mini-perks">${(c.perks || []).slice(-6).join('')}</span><span class="tc-score">${toFa(c.cardScore)} امتیاز</span></div>`).join('');
   return `${heading('کلکسیون کارت‌ها', `${toFa(got.length)} از ${toFa(total)} کارت`)}
     <section class="tc-summary">
       <div class="tc-progress"><span style="width:${total ? got.length / total * 100 : 0}%"></span></div>
       <div class="tc-counts">${counts}</div>
     </section>
     <div class="tc-tabs">${tabs}</div>
-    <div class="tc-grid">${shown.map(p => cardHtml(p, total)).join('')}</div>
-    <section class="card tc-board"><div class="card-head"><h2>کلکسیونرها</h2><span class="chip">معمولی ۱، کمیاب ۳، حماسی ۶، افسانه‌ای ۱۲</span></div>${collectors || '<div class="empty-state">هنوز کسی کارت نداره.</div>'}</section>`;
+    <div class="tc-grid">${shown.map(p => cardHtml(p, total)).join('')}</div>`;
 }
 
 function renderCards() {
@@ -172,9 +169,23 @@ window.cardsPreview = d => {
   const fan = best.length === 3 ? [best[1], best[2], best[0]] : best.slice().reverse();   // the best one on top, in the middle
   return `<button class="card tc-preview" data-go="cards">
     <div class="tc-fan">${fan.length ? fan.map((p, k) => `<span class="tc-fan-card" style="--k:${fan.length === 3 ? [-1, 1, 0][k] : k - (fan.length - 1) / 2}">${cardHtml(p, list.length)}</span>`).join('') : '<span class="tc-fan-card" style="--k:0"><div class="tc locked r-common"><div class="tc-inner"><div class="tc-face tc-back"><div class="tc-back-ring"><span>💦</span></div></div></div></div></span>'}</div>
-    <span class="tc-preview-text"><b>کلکسیون کارت‌ها 🃏</b><small>${toFa(got.length)} از ${toFa(list.length)} کارت${got.some(p => p.rarity === 'legendary') ? '، با افسانه‌ای!' : ''}</small></span>
+    <span class="tc-preview-text"><b>کلکسیون کارت‌ها 🃏</b><small>${toFa(got.length)} از ${toFa(list.length)} کارت${got.some(p => p.rarity === 'legendary') ? '، با Legendary!' : ''}</small></span>
     ${i('chevron-left')}
   </button>`;
+};
+
+/* Home: your top three cards as a little deck (like the quick buttons, but cards), plus the way in. */
+window.cardDeck = () => {
+  const d = typeof fap !== 'undefined' && fap.data;
+  if (!d || !d.me || !d.me.perkList) return '';
+  const list = d.me.perkList, got = list.filter(p => p.got);
+  const top = got.slice().sort((a, b) => RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity) || b.number - a.number).slice(0, 3);
+  const slot = p => p
+    ? `<button class="deck-card r-${p.rarity}" data-go="cards"><span class="deck-face"><i class="deck-gem">${RARITY[p.rarity].gem}</i><span class="deck-art">${p.emoji}</span></span><b>${e(p.name)}</b></button>`
+    : '<button class="deck-card empty" data-go="cards"><span class="deck-face"><span class="deck-art">？</span></span><b>خالی</b></button>';
+  return `<section><div class="section-heading"><h2>کارت‌های برترت</h2><button class="link-btn" data-go="cards">${toFa(got.length)} از ${toFa(list.length)} ${i('chevron-left')}</button></div>
+    <nav class="deck" aria-label="کارت‌های برتر">${[0, 1, 2].map(k => slot(top[k])).join('')}
+      <button class="qa purple" data-go="cards"><span>🃏</span>همه‌ی کارت‌ها</button></nav></section>`;
 };
 
 /* Home: your best card on display (highest rarity, then the rarest number), and the way in. */
@@ -187,7 +198,7 @@ window.cardShowcase = () => {
   return `<button class="tc-showcase ${best ? 'r-' + best.rarity : ''}" data-go="cards">
     <span class="tc-showcase-card">${card}</span>
     <span class="tc-showcase-text">
-      <small>${best ? `بهترین کارتت، ${RARITY[best.rarity].fa}` : 'کلکسیون کارت‌ها'}</small>
+      <small>${best ? `بهترین کارتت، <bdi>${RARITY[best.rarity].fa}</bdi>` : 'کلکسیون کارت‌ها'}</small>
       <b>${best ? `${best.emoji} ${e(best.name)}` : 'هنوز کارتی نداری'}</b>
       <span class="tc-showcase-count">🃏 ${toFa(got.length)} از ${toFa(list.length)} کارت</span>
     </span>

@@ -148,3 +148,22 @@ body.tc-holding #cardsBox *{animation-play-state:paused !important}
 .tc-showcase-count{font-size:.8rem;font-weight:800;color:var(--muted)}
 .tc-showcase>svg{width:20px;height:20px;color:var(--muted)}
 .row-emoji{font-size:1.15rem;width:24px;text-align:center}
+
+/* home deck row: top three cards, Clash-style, sized like the quick buttons */
+.deck{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.deck-card{display:grid;justify-items:center;gap:6px;padding:0;border:0;background:none;font-weight:900;font-size:.72rem;color:var(--text);text-align:center}
+.deck-card b{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.deck-face{--f:#9aa3ad;--fd:#6f7780;--bg:radial-gradient(circle at 50% 35%,#ffffff,#c9d1da);position:relative;display:grid;place-items:center;width:58px;height:74px;border-radius:12px;background:var(--bg);border:3px solid var(--f);box-shadow:0 4px 0 var(--fd);overflow:hidden;transition:transform 110ms var(--ease-out),box-shadow 110ms var(--ease-out)}
+.deck-card:active .deck-face{transform:translateY(4px);box-shadow:0 0 0 var(--fd)}
+.deck-art{font-size:30px;line-height:1;filter:drop-shadow(0 2px 2px rgb(0 0 0 / .3))}
+.deck-gem{position:absolute;top:2px;inset-inline-start:3px;font-style:normal;font-size:.7rem;color:#fff;text-shadow:0 1px 2px rgb(0 0 0 / .6)}
+.deck-card.r-rare .deck-face{--f:#2f7df0;--fd:#1a5fd0;--bg:radial-gradient(circle at 50% 35%,#ffffff,#8cc4ff)}
+.deck-card.r-epic .deck-face{--f:#8e3fe0;--fd:#5a14a8;--bg:radial-gradient(circle at 50% 35%,#f3d9ff,#9b4ee8 70%)}
+.deck-card.r-legendary .deck-face{--f:#e6b422;--fd:#a8780a;--bg:radial-gradient(circle at 50% 35%,#fff8d6,#f2c230 70%)}
+.deck-card.r-epic .deck-face::after,.deck-card.r-legendary .deck-face::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 30%,rgb(255 255 255 / .55) 45%,transparent 60%);background-size:250% 100%;animation:tc-sweep 3.5s ease-in-out infinite;pointer-events:none}
+.deck-card.empty .deck-face{--f:var(--line);--fd:var(--line);--bg:var(--card-2);border-style:dashed}
+.deck-card.empty .deck-art{font-size:20px;color:var(--muted);filter:none}
+.deck-card.empty b{color:var(--muted)}
+.qa.purple{--k:#8e44ad;--kd:#6c3483}
+.qa.purple>span{font-size:26px;height:74px;border-radius:12px}
+@media (prefers-reduced-motion:reduce){.deck-card .deck-face::after{animation:none}}
