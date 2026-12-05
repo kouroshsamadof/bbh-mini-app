@@ -96,7 +96,7 @@ function showPhoto(key) {
   });
 }
 // avatars are drawn by many screens (league, fap, cards…): pick up new ones wherever they appear
-new MutationObserver(() => { if (document.querySelector('.avatar[data-photo]')) loadAvatarPhotos(); })
+new MutationObserver(() => { if (document.querySelector('.avatar[data-photo]')) loadAvatarPhotos(); if (document.querySelector('.seg[data-seg]')) animateSegs(); })
   .observe(document.documentElement, { childList: true, subtree: true });
 const memberById = id => MEMBERS.find(m => m.id === Number(id)) || null;
 const nameOf = (id, fallback) => memberById(id)?.name || fallback || 'عضو پیشین';
@@ -372,8 +372,34 @@ function skeletonView() {
 const heading = (title, sub = '', action = '') => `<div class="page-heading">${PARENT[state.screen] ? `<button class="back-btn" data-action="back" aria-label="برگشت">${i('chevron-right')}</button>` : ''}<div class="page-title"><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>${action}</div>`;
 /* A segmented switcher: secondary panels show one at a time instead of stacking up.
    opts: [[key, label], ...]; attr is the data-* attribute its buttons carry (handled by the caller). */
-const segmented = (attr, opts, current) => `<div class="seg" role="tablist">${opts.map(([k, label]) =>
-  `<button role="tab" aria-selected="${k === current}" class="seg-btn ${k === current ? 'on' : ''}" ${attr}="${k}">${label}</button>`).join('')}</div>`;
+/* Built as two copies of the row: the plain one underneath, and a coloured copy on top that is
+   clipped to the active tab. Switching slides the clip (Emil Kowalski's tab technique), so the
+   colour moves as one shape instead of each tab fading on its own. */
+const segPrev = {};
+function segmented(attr, opts, current) {
+  const idx = Math.max(0, opts.findIndex(([k]) => k === current));
+  const row = active => opts.map(([k, label]) => active
+    ? `<span class="seg-btn">${label}</span>`
+    : `<button role="tab" aria-selected="${k === current}" class="seg-btn" ${attr}="${k}">${label}</button>`).join('');
+  return `<div class="seg" data-seg="${attr}" style="--n:${opts.length};--i:${idx}" role="tablist">
+    <div class="seg-row">${row(false)}</div><div class="seg-row seg-active" aria-hidden="true">${row(true)}</div></div>`;
+}
+/* After a re-render, start the clip at the old tab and let it slide to the new one. */
+function animateSegs() {
+  document.querySelectorAll('.seg[data-seg]').forEach(el => {
+    const key = el.dataset.seg, now = el.style.getPropertyValue('--i');
+    const before = segPrev[key];
+    segPrev[key] = now;
+    if (before === undefined || before === now || el.dataset.animated === now || reduceMotion()) return;
+    el.dataset.animated = now;
+    const layer = el.querySelector('.seg-active');
+    el.style.setProperty('--i', before);
+    layer.style.transition = 'none';
+    layer.getBoundingClientRect();          // commit the old position before animating
+    layer.style.transition = '';
+    el.style.setProperty('--i', now);
+  });
+}
 const empty = (icon, title, text, action = '') => `<div class="empty">${i(icon)}<h3>${title}</h3><p>${text}</p>${action}</div>`;
 const person = (m, sub) => `<div class="person">${avatarHtml(m?.name, m?.id)}<div class="person-text"><strong>${e(m?.name || 'عضو پیشین')}</strong>${sub ? `<small>${sub}</small>` : ''}</div></div>`;
 const pendingCases = () => state.cases.filter(c => c.target_id !== ME_ID && !c.my_vote);

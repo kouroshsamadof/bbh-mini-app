@@ -526,11 +526,19 @@ dialog.closing::backdrop{animation:fade-out 240ms ease forwards}
 .avatar-cam svg{width:14px;height:14px;stroke-width:2.6}
 .photo-preview{display:grid;place-items:center;margin:6px 0 16px}
 
-/* segmented switcher (shared) */
-.seg{display:flex;gap:4px;padding:4px;margin:0 0 12px;border-radius:16px;background:var(--card-2);border:2px solid var(--line)}
-.seg-btn{flex:1;min-height:38px;padding:0 8px;border:0;border-radius:12px;background:none;color:var(--muted);font-weight:900;font-size:.82rem;white-space:nowrap;transition:background-color 180ms ease,color 180ms ease}
-.seg-btn.on{background:var(--card);color:var(--text);box-shadow:0 2px 0 var(--line)}
-.seg-btn:active{transform:scale(.97)}
+/* segmented switcher (shared): a plain row, and a coloured copy clipped to the active tab */
+.seg{--seg:var(--blue);--seg-d:var(--blue-d);position:relative;margin:0 0 14px;padding:4px;border-radius:18px;background:var(--card);border:2px solid var(--line);box-shadow:0 3px 0 var(--line)}
+.seg-row{display:flex}
+.seg-btn{flex:1 1 0;min-width:0;display:grid;place-items:center;min-height:40px;padding:0 6px;border:0;border-radius:13px;background:none;color:var(--muted);font-weight:900;font-size:.82rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-tap-highlight-color:transparent}
+button.seg-btn:active{transform:scale(.96);transition:transform 100ms ease-out}
+.seg-active{position:absolute;inset:4px;pointer-events:none;border-radius:13px;background:var(--seg);box-shadow:inset 0 -3px 0 var(--seg-d);
+  clip-path:inset(0 calc(var(--i) * 100% / var(--n)) 0 calc((var(--n) - 1 - var(--i)) * 100% / var(--n)) round 13px);
+  transition:clip-path 320ms cubic-bezier(.23,1,.32,1)}
+.seg-active .seg-btn{color:#fff}
+#fapBox .seg{--seg:#8e44ad;--seg-d:#6c3483}
+#leagueBox .seg{--seg:var(--orange);--seg-d:var(--orange-d)}
+.seg[data-seg="data-me-panel"]{--seg:var(--pink);--seg-d:var(--pink-d)}
+@media (prefers-reduced-motion:reduce){.seg-active{transition:none}}
 .group-label{margin:0 6px 6px;font-size:.75rem;font-weight:900;color:var(--muted)}
 .group-label + .surface{margin-top:0}
 button.todo-row{width:100%;text-align:start;color:var(--text)}
