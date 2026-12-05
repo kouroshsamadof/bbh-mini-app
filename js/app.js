@@ -561,7 +561,7 @@ function settingsList() {
     <button class="settings-row" data-go="rankings">${i('trophy')}<span>رتبه‌بندی</span>${i('chevron-left')}</button>
     <button class="settings-row" data-go="news">${i('newspaper')}<span>خبرها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="history">${i('clock-3')}<span>تاریخچه‌ی پرونده‌ها</span>${i('chevron-left')}</button>
-    <button class="settings-row" data-go="cards"><span class="row-emoji">🃏</span><span>کلکسیون کارت‌ها</span>${i('chevron-left')}</button>
+    <button class="settings-row" data-go="cards">${i('layers')}<span>کلکسیون کارت‌ها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="rules">${i('shield-check')}<span>قانون دادگاه و امتیازها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="theme">${i(theme() === 'dark' ? 'sun' : 'moon')}<span>${theme() === 'dark' ? 'حالت روشن' : 'حالت تیره'}</span>${i('chevron-left')}</button>
     ${pushRow()}
