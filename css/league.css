@@ -274,3 +274,5 @@ img[data-photo]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:
 .pv-caption small{opacity:.75;font-weight:700}
 .pv-actions{display:flex;gap:8px}
 @media (prefers-reduced-motion:reduce){.pv.open{animation:none}.pv-img{transition:none}}
+#leagueBox .lg-hall-row-btn{width:100%;border:2px solid var(--line);border-radius:18px;background:var(--card);margin-bottom:16px}
+#leagueBox .lg-feed .card-head{display:none}

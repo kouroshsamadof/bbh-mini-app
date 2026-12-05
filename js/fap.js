@@ -4,7 +4,7 @@
    Uses app.js globals: state, ME_ID, SIGNED_IN, e, i, toFa, avatarHtml, haptic, showToast,
    openSheet, closeSheet, requireMember, post, api, emojiRain, emojiPop. */
 'use strict';
-const fap = { data: null, loading: false, board: 'jars', who: 'all', sel: null, tick: null, busy: false };
+const fap = { data: null, loading: false, board: 'jars', who: 'all', sel: null, panel: 'stats', tick: null, busy: false };
 
 const fpDur = sec => {
   if (sec == null) return '—';
@@ -96,7 +96,7 @@ function jarCard(d) {
   const me = d.me, size = d.jarSize;
   const fill = me.jarFill / size;
   const shelf = me.jars
-    ? `<div class="fp-shelf ${fap.shelfShown ? 'settled' : ''}" aria-label="${toFa(me.jars)} شیشه‌ی پر">${Array.from({ length: Math.min(me.jars, 8) }, (_, k) => `<span class="fp-mini" style="--k:${k}">${jarSvg(1, { age: 1 - k / Math.max(1, Math.min(me.jars, 8) - 1) })}</span>`).join('')}${me.jars > 8 ? `<b class="fp-more">×${toFa(me.jars)}</b>` : ''}</div>`
+    ? `<div class="fp-shelf ${fap.shelfShown ? 'settled' : ''}" aria-label="${toFa(me.jars)} شیشه‌ی پر">${Array.from({ length: Math.min(me.jars, 7) }, (_, k) => `<span class="fp-mini" style="--k:${k}">${jarSvg(1, { age: 1 - k / Math.max(1, Math.min(me.jars, 7) - 1) })}</span>`).join('')}${me.jars > 7 ? `<b class="fp-more">+${toFa(me.jars - 7)}</b>` : ''}</div>`
     : '<p class="fp-shelf-empty">قفسه هنوز خالیه. اولین شیشه رو پر کن 🫙</p>';
   return `<section class="card fp-jar-card">
     <div class="fp-jar-wrap ${fill >= 0.85 ? 'stinky' : ''}">${jarSvg(fill, { big: true, label: `شیشه‌ی ${toFa(me.jars + 1)}` })}</div>
@@ -328,9 +328,8 @@ function renderFap() {
       <div class="fp-hero-sub">امروز ${toFa(c.today)} بار در جمع، این ماه ${toFa(c.month)} بار، ${toFa(c.jars)} شیشه‌ی پر</div>
     </section>
     ${jarCard(d)}
-    ${statsCard(d.me)}
-    ${boardCard(d)}
-    ${stainMap(d)}`;
+    ${segmented('data-fp-panel', [['stats', 'آمار من'], ['board', 'جدول'], ['cal', '<bdi>CUMtributions</bdi>']], fap.panel)}
+    ${fap.panel === 'board' ? boardCard(d) : fap.panel === 'cal' ? stainMap(d) : statsCard(d.me)}`;
   fap.shelfShown = true;   // the jars drop onto the shelf once, not on every refresh
   box.querySelector('.fp-recent')?.addEventListener('toggle', ev => { fap.recentOpen = ev.target.open; });
   syncClock();
@@ -443,6 +442,10 @@ async function fapAction(path, payload) {
 
 const FP_ERRORS = { 'too short': 'کمتر از ۱۰ ثانیه بود؛ حساب نشد 😅', 'no stopwatch running': 'تایمری روشن نیست.' };
 
+document.addEventListener('click', ev => {
+  const p = ev.target.closest('[data-fp-panel]');
+  if (p) { fap.panel = p.dataset.fpPanel; haptic('light'); renderFap(); }
+});
 document.addEventListener('click', async ev => {
   const el = ev.target.closest('[data-fp]');
   if (!el) return;

@@ -370,6 +370,10 @@ function skeletonView() {
 
 /* ---------------------------------------------------------- shared bits */
 const heading = (title, sub = '', action = '') => `<div class="page-heading">${PARENT[state.screen] ? `<button class="back-btn" data-action="back" aria-label="برگشت">${i('chevron-right')}</button>` : ''}<div class="page-title"><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>${action}</div>`;
+/* A segmented switcher: secondary panels show one at a time instead of stacking up.
+   opts: [[key, label], ...]; attr is the data-* attribute its buttons carry (handled by the caller). */
+const segmented = (attr, opts, current) => `<div class="seg" role="tablist">${opts.map(([k, label]) =>
+  `<button role="tab" aria-selected="${k === current}" class="seg-btn ${k === current ? 'on' : ''}" ${attr}="${k}">${label}</button>`).join('')}</div>`;
 const empty = (icon, title, text, action = '') => `<div class="empty">${i(icon)}<h3>${title}</h3><p>${text}</p>${action}</div>`;
 const person = (m, sub) => `<div class="person">${avatarHtml(m?.name, m?.id)}<div class="person-text"><strong>${e(m?.name || 'عضو پیشین')}</strong>${sub ? `<small>${sub}</small>` : ''}</div></div>`;
 const pendingCases = () => state.cases.filter(c => c.target_id !== ME_ID && !c.my_vote);
@@ -416,12 +420,11 @@ function homeView() {
   const featured = pend[0];
   const others = state.cases.filter(c => c.id !== featured?.id);
   const title = pend.length ? `${toFa(pend.length)} پرونده منتظر رأی توست` : state.cases.length ? 'همه‌ی رأی‌هایت ثبت شده' : 'امروز همه آدم خوبی بودن';
-  const top = sortedByFinal().slice(0, 3);
   const news = state.news[0];
   const todo = [];
   if (featured) todo.push(ballot(featured, true));
   todo.push('<div id="homeLeague" class="home-league"></div>');
-  if (!featured) todo.push(`<div class="todo-row calm"><span class="todo-ico green">${i('check-check')}</span><span class="todo-text"><strong>پرونده‌ای برای رأی نداری</strong><small>${state.cases.length ? `${toFa(state.cases.length)} پرونده‌ی باز دیگر هست` : 'دادگاه امروز آرام است'}</small></span></div>`);
+  if (!featured) todo.push(`<${state.cases.length ? 'button data-go="cases"' : 'div'} class="todo-row calm"><span class="todo-ico green">${i('check-check')}</span><span class="todo-text"><strong>پرونده‌ای برای رأی نداری</strong><small>${state.cases.length ? `${toFa(state.cases.length)} پرونده‌ی باز دیگه هست` : 'دادگاه امروز آرام است'}</small></span>${state.cases.length ? i('chevron-left') : ''}</${state.cases.length ? 'button' : 'div'}>`);
   return `${window.fapHomeBanner?.() || ''}<section class="me-card ${pend.length ? 'is-pending' : ''}">
       <div class="me-top">${avatarHtml(me?.name || tgUser?.first_name, me?.id || ME_ID, 64, 'lg')}<div class="me-hello"><p class="greeting">${me ? `سلام ${e(me.name)}` : tgUser ? `سلام ${e(tgUser.first_name)}` : 'سلام!'}</p><h1>${title}</h1></div></div>
       ${me ? `<button class="me-stats" data-go="me" aria-label="امتیازهای من"><span><b>${signed(s.final)}</b><small>امتیاز</small></span><span><b>${toFa(rankOf(me.id))}</b><small>رتبه</small></span><span><b>${toFa(s.strikesLeft)}</b><small>استرایک</small></span></button>`
@@ -432,7 +435,7 @@ function homeView() {
       ${pushPrompt()}
       <section><div class="section-heading"><h2>امروز</h2>${state.cases.length ? `<button class="link-btn" data-go="cases">همه‌ی پرونده‌ها ${i('chevron-left')}</button>` : ''}</div>
         <div class="todo">${todo.join('')}</div>
-        ${others.length ? `<div class="surface compact-list">${others.slice(0, 3).map(c => `<button class="compact-row" data-go="cases">${person(memberById(c.target_id) || { id: c.target_id, name: c.target_name }, c.target_id === ME_ID ? 'درباره‌ی توست' : c.my_vote ? 'رأی‌ات ثبت شده' : 'منتظر رأی تو')}<span class="muted small">دیدن</span>${i('chevron-left')}</button>`).join('')}</div>` : ''}
+        ${featured && others.length ? `<div class="surface compact-list">${others.slice(0, 2).map(c => `<button class="compact-row" data-go="cases">${person(memberById(c.target_id) || { id: c.target_id, name: c.target_name }, c.target_id === ME_ID ? 'درباره‌ی توست' : c.my_vote ? 'رأی‌ات ثبت شده' : 'منتظر رأی تو')}<span class="muted small">دیدن</span>${i('chevron-left')}</button>`).join('')}</div>` : ''}
       </section>
       <nav class="quick" aria-label="کارهای سریع">
       <button class="qa red" data-action="new-case"><span>${i('scale')}</span>پرونده</button>
@@ -445,8 +448,7 @@ function homeView() {
         ${news ? `<button class="news-peek" data-go="news" data-news-id="${news.id}">${avatarHtml(news.author_name, news.author_id, 38)}<span><small>${e(news.author_name || 'ناشناس')}، ${fmtDate(news.created_at)}</small><strong>${e(news.content.length > 120 ? news.content.slice(0, 120) + '…' : news.content)}</strong>${reactSummary(news) ? `<em class="peek-reacts">${reactSummary(news)}</em>` : ''}</span></button>`
           : `<div class="todo-row calm"><span class="todo-text"><strong>هنوز خبری نیست</strong></span><button class="link-btn" data-action="write-news">نوشتن خبر</button></div>`}
       </section>
-      ${top.length ? `<section><div class="section-heading"><h2>بالای جدول</h2><button class="link-btn" data-go="rankings">رتبه‌بندی ${i('chevron-left')}</button></div>
-        <div class="top3">${top.map((m, k) => `<button class="top3-card t${k + 1}" data-action="member" data-id="${m.id}">${k === 0 ? `<span class="top3-crown">${i('crown')}</span>` : ''}${avatarHtml(m.name, m.id, 58, 'lg')}<i class="medal m${k + 1}">${toFa(k + 1)}</i><strong>${e(m.name)}</strong><span class="points">${signed(m.final)}</span></button>`).join('')}</div></section>` : ''}
+
     </div>`;
 }
 
@@ -527,12 +529,13 @@ function meView() {
       <div class="identity-details"><div class="k-yellow"><strong>${signed(s.final)}</strong><small>امتیاز</small></div><div class="k-blue"><strong>${toFa(rank)}</strong><small>رتبه</small></div><div class="k-red"><strong>${toFa(s.strikesLeft)}</strong><small>استرایک</small></div></div>
       <button class="settings-row ability-row" data-action="edit-ability"><span><small>توانایی شخصی</small><strong>${e(me.ability || 'یک ویژگی برای خودت بنویس')}</strong></span>${i('chevron-left')}</button>
     </section>
-    <section class="surface">
-      <div class="section-heading"><h2>امتیازهای مثبت</h2><strong class="reward-total">${signed(s.plus)}</strong></div>
-      <div class="plus-row"><span><b>${toFa(s.warns)}</b><small>اخطار (${toFa(s.warnsLeft)} مانده)</small></span><span><b>${toFa(s.strikes)}</b><small>استرایک (${toFa(s.strikesLeft)} مانده)</small></span></div>
-      <p class="form-help">${s.strikesLeft ? `${toFa(toNext)} امتیاز مثبت دیگر تا پاک شدن یک استرایک.` : 'استرایکی نداری 🎉'} هر ۵ امتیاز مثبت یک استرایک، و بعد هر ۳ تا یک اخطار را پاک می‌کند.</p>
+    <section>
+      ${segmented('data-me-panel', [['stats', 'آمار'], ['plus', `امتیاز مثبت ${signed(s.plus)}`]], state.mePanel || 'stats')}
+      ${(state.mePanel || 'stats') === 'plus' ? `<div class="surface">
+        <div class="plus-row"><span><b>${toFa(s.warns)}</b><small>اخطار (${toFa(s.warnsLeft)} مانده)</small></span><span><b>${toFa(s.strikes)}</b><small>استرایک (${toFa(s.strikesLeft)} مانده)</small></span></div>
+        <p class="form-help">${s.strikesLeft ? `${toFa(toNext)} امتیاز مثبت دیگه تا پاک شدن یه استرایک.` : 'استرایکی نداری 🎉'}</p>
+      </div>` : statBars(me)}
     </section>
-    <section><div class="section-heading"><h2>آمار</h2><span class="muted small">از ۱۰۰، نظر اعضا</span></div>${statBars(me)}</section>
     ${settingsList()}
   </div>`;
 }
@@ -557,17 +560,20 @@ function statBars(m) {
 }
 
 function settingsList() {
-  return `<section class="surface grouped settings">
+  return `<div class="settings-group"><p class="group-label">برادری</p>
+  <section class="surface grouped settings">
     <button class="settings-row" data-go="rankings">${i('trophy')}<span>رتبه‌بندی</span>${i('chevron-left')}</button>
-    <button class="settings-row" data-go="news">${i('newspaper')}<span>خبرها</span>${i('chevron-left')}</button>
-    <button class="settings-row" data-action="history">${i('clock-3')}<span>تاریخچه‌ی پرونده‌ها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-go="cards">${i('layers')}<span>کلکسیون کارت‌ها</span>${i('chevron-left')}</button>
+    <button class="settings-row" data-action="history">${i('clock-3')}<span>تاریخچه‌ی پرونده‌ها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="rules">${i('shield-check')}<span>قانون دادگاه و امتیازها</span>${i('chevron-left')}</button>
+  </section></div>
+  <div class="settings-group"><p class="group-label">تنظیمات</p>
+  <section class="surface grouped settings">
     <button class="settings-row" data-action="theme">${i(theme() === 'dark' ? 'sun' : 'moon')}<span>${theme() === 'dark' ? 'حالت روشن' : 'حالت تیره'}</span>${i('chevron-left')}</button>
     ${pushRow()}
     ${STANDALONE ? '' : `<button class="settings-row" data-action="install">${i('arrow-down-to-line')}<span>نصب روی صفحه‌ی گوشی</span>${i('chevron-left')}</button>`}
     ${appSession ? `<button class="settings-row" data-action="logout">${i('log-out')}<span>خروج از حساب در این گوشی</span>${i('chevron-left')}</button>` : ''}
-  </section>`;
+  </section></div>`;
 }
 
 /* ---------------------------------------------------------- rankings & news */
@@ -1014,6 +1020,10 @@ async function act(path, payload, okText, after) {
   return null;
 }
 
+document.addEventListener('click', ev => {
+  const p = ev.target.closest('[data-me-panel]');
+  if (p) { state.mePanel = p.dataset.mePanel; haptic('light'); render(); }
+});
 document.addEventListener('click', async ev => {
   const go = ev.target.closest('[data-go]');
   if (go) { haptic('light'); showScreen(go.dataset.go); return; }

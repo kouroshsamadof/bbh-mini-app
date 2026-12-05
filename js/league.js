@@ -13,6 +13,7 @@ const league = {
   openMember: null,    // user id whose check-ins are expanded in the table
   photoUrls: {},       // checkinId -> blob URL
   feed: null,          // { days: [...], more } from /api/league/feed, newest day first
+  panel: 'table',      // which of جدول / دفترچه is showing
   feedLoading: false,
   pendingPhoto: null,  // checkinId waiting for a picked file
   timer: null,
@@ -168,15 +169,14 @@ function renderLeague() {
     if (s.joined) parts.push(todayCard(s), duelCard(s));
     else parts.push(`<div class="card"><div class="empty-state">این ماه عضو لیگ نیستی.<br/>${nextSignupLine(d)}</div></div>`);
     parts.push(capsCard(s));
-    parts.push(tableCard(s));
-    parts.push(feedCard(s));
+    parts.push(leaguePanels(s));
   } else if (s && s.phase === 'finished') {
-    parts.push(resultCard(s, false), tableCard(s), feedCard(s));
+    parts.push(resultCard(s, false), leaguePanels(s));
   }
   if (!s && !d.signup) {
     parts.push(nextSignupCard(d));
   }
-  parts.push(hallCard(d));
+  if (d.hall && d.hall.length) parts.push(`<button class="settings-row lg-hall-row-btn" data-lg="hall">${i('crown')}<span>تالار افتخار</span><small class="row-value">${toFa(d.hall.length)} فصل</small>${i('chevron-left')}</button>`);
   box.innerHTML = parts.join('');
   hydratePhotos(box);
   startLeagueTimer();
@@ -440,6 +440,12 @@ function resultCard(s, compact) {
   </div>`;
 }
 
+/* The table and the log share one spot; a switcher picks which one shows. */
+function leaguePanels(s) {
+  return `${segmented('data-lg-panel', [['table', 'جدول'], ['log', 'دفترچه']], league.panel)}
+    ${league.panel === 'log' ? feedCard(s) : tableCard(s)}`;
+}
+
 function hallCard(d) {
   if (!d.hall || !d.hall.length) return '';
   return `<div class="card lg-hall"><div class="card-head"><h2>${i('crown')}تالار افتخار</h2></div>${d.hall.map(h => `<div class="lg-hall-row">
@@ -621,6 +627,10 @@ async function onLeagueShow() {
 window.onLeagueShow = onLeagueShow;
 window.loadLeagueFeed = () => (league.data && league.data.season ? loadFeed(false) : null);
 
+document.addEventListener('click', e => {
+  const p = e.target.closest('[data-lg-panel]');
+  if (p) { league.panel = p.dataset.lgPanel; haptic('light'); renderLeague(); }
+});
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-lg]');
   if (!el) return;
@@ -664,6 +674,7 @@ document.addEventListener('click', async e => {
     openPhotoViewer([viewerItem(s, Number(el.dataset.checkin), owner, owner === ME_ID ? 'تو' : lgName(owner), el.dataset.habit, 'امروز')]);
   }
   if (a === 'feed-more') loadFeed(true);
+  if (a === 'hall') openSheet('تالار افتخار', 'قهرمان‌ها و آبجوخرهای هر فصل', hallCard(league.data).replace('<div class="card lg-hall"><div class="card-head"><h2>' + i('crown') + 'تالار افتخار</h2></div>', '<div class="lg-hall">'));
   if (a === 'freeze') await leagueAction('/api/league/freeze', {}, 'امروز فریز شد؛ استریک‌هایت سالم می‌ماند.');
   if (a === 'member' && s && s.phase === 'active') { league.openMember = league.openMember === Number(el.dataset.id) ? null : Number(el.dataset.id); renderLeague(); }
   if (a === 'cap') await leagueAction('/api/league/cap', { checkin_id: Number(el.dataset.checkin) }, 'کپ ثبت شد؛ بچه‌ها ۵ دقیقه وقت دارند رأی بدهند.');

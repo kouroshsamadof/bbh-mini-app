@@ -274,3 +274,8 @@
 .fp-live-who{padding:0;border:0;background:none;color:var(--text);font:inherit}
 .fp-live-who b{font-weight:900}
 .fp-live-sep{color:var(--muted)}
+#fapBox .fp-stats .card-head h2,#fapBox .fp-board .card-head h2,#fapBox .fp-map .card-head h2{display:none}
+#fapBox .fp-stats .card-head,#fapBox .fp-board .card-head,#fapBox .fp-map .card-head{justify-content:flex-end}
+.fp-shelf{overflow:hidden}
+.fp-mini{flex:0 1 34px;min-width:0}
+.fp-more{flex:none}

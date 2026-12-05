@@ -525,3 +525,13 @@ dialog.closing::backdrop{animation:fade-out 240ms ease forwards}
 .avatar-cam{position:absolute;bottom:-2px;inset-inline-end:-2px;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--blue);color:#fff;border:3px solid var(--card)}
 .avatar-cam svg{width:14px;height:14px;stroke-width:2.6}
 .photo-preview{display:grid;place-items:center;margin:6px 0 16px}
+
+/* segmented switcher (shared) */
+.seg{display:flex;gap:4px;padding:4px;margin:0 0 12px;border-radius:16px;background:var(--card-2);border:2px solid var(--line)}
+.seg-btn{flex:1;min-height:38px;padding:0 8px;border:0;border-radius:12px;background:none;color:var(--muted);font-weight:900;font-size:.82rem;white-space:nowrap;transition:background-color 180ms ease,color 180ms ease}
+.seg-btn.on{background:var(--card);color:var(--text);box-shadow:0 2px 0 var(--line)}
+.seg-btn:active{transform:scale(.97)}
+.group-label{margin:0 6px 6px;font-size:.75rem;font-weight:900;color:var(--muted)}
+.group-label + .surface{margin-top:0}
+button.todo-row{width:100%;text-align:start;color:var(--text)}
+button.todo-row>svg{width:18px;height:18px;color:var(--muted);margin-inline-start:auto}
