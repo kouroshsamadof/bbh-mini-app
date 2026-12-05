@@ -162,6 +162,13 @@ function sheetStats(cal, val) {
   return { active, best, dry, topDay: wk[top] ? ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه'][top] : null };
 }
 
+/* Each person's colour, the same everywhere (stable by user id). */
+const FP_COLORS = ['#a66bd3', '#1cb0f6', '#58cc02', '#ff9600', '#ff86d0', '#2ec5b6', '#ffc800', '#ff4b4b'];
+const fpColor = (d, uid) => {
+  const ids = d.board.map(c => c.userId).sort((a, b) => a - b);
+  return FP_COLORS[Math.max(0, ids.indexOf(uid)) % FP_COLORS.length];
+};
+
 function stainMap(d) {
   const who = fap.who;
   const people = d.board.filter(c => c.count > 0);
@@ -176,15 +183,22 @@ function stainMap(d) {
   for (let k = 0; k < cal.length; k += 7) weeks.push(cal.slice(k, k + 7));
   let lastMonth = fpMonth(weeks[0][0].day);
   const heads = weeks.map((w, k) => { const m = fpMonth(w[0].day); const show = k > 0 && m !== lastMonth; lastMonth = m; return show ? m : ''; });
-  const cell = c => c.day
-    ? `<button class="hm-day l${level(val(c))} ${c.day === d.today ? 'today' : ''} ${c.day === fap.sel ? 'sel' : ''}" data-fp="day" data-day="${c.day}" aria-label="${fpDay(c.day)}: ${toFa(val(c))}"></button>`
-    : '<span class="hm-day future"></span>';
+  // all: the day takes the colour of whoever did the most that day; one person: their colour
+  const topOf = c => Object.entries(c.users).sort((a, b) => b[1] - a[1])[0];
+  const cell = c => {
+    if (!c.day) return '<span class="hm-day future"></span>';
+    const v = val(c), lvl = level(v);
+    const owner = !v ? null : who === 'all' ? Number(topOf(c)[0]) : who;
+    return `<button class="hm-day l${lvl} ${c.day === d.today ? 'today' : ''} ${c.day === fap.sel ? 'sel' : ''}" ${owner ? `style="--c:${fpColor(d, owner)}"` : ''} data-fp="day" data-day="${c.day}" aria-label="${fpDay(c.day)}: ${toFa(v)}"></button>`;
+  };
+  const dot = uid => `<i class="fp-dot" style="--c:${fpColor(d, uid)}"></i>`;
   const chips = [`<button class="fp-who ${who === 'all' ? 'on' : ''}" data-fp="who" data-id="all">همه</button>`]
-    .concat(people.map(c => `<button class="fp-who ${String(who) === String(c.userId) ? 'on' : ''}" data-fp="who" data-id="${c.userId}">${e(c.name)}</button>`)).join('');
+    .concat(people.map(c => `<button class="fp-who ${String(who) === String(c.userId) ? 'on' : ''}" style="--c:${fpColor(d, c.userId)}" data-fp="who" data-id="${c.userId}">${dot(c.userId)}${e(c.name)}</button>`)).join('');
+  const legendColor = who === 'all' ? 'var(--text)' : fpColor(d, who);
   const st = sheetStats(d.calendar, val);
   const sel = fap.sel && d.calendar.find(c => c.day === fap.sel);
   const detail = sel
-    ? `<div class="hm-detail"><b>${fpDay(sel.day)}</b><span>${Object.entries(sel.users).sort((a, b) => b[1] - a[1]).map(([id, n]) => `${e(d.board.find(x => x.userId === Number(id))?.name || 'یکی')} ${toFa(n)}`).join('، ') || 'هیچی 🧼'}</span></div>`
+    ? `<div class="hm-detail"><b>${fpDay(sel.day)}</b><span>${Object.entries(sel.users).sort((a, b) => b[1] - a[1]).map(([id, n]) => `${dot(Number(id))}${e(d.board.find(x => x.userId === Number(id))?.name || 'یکی')} ${toFa(n)}`).join('، ') || 'هیچی 🧼'}</span></div>`
     : '<div class="hm-detail hint">روی یه روز بزن ببین کی بوده</div>';
   return `<section class="card fp-map">
     <div class="card-head"><h2><bdi class="cumtrib">CUMtributions</bdi></h2><span class="chip">${toFa(vals.reduce((a, b) => a + b, 0))} بار</span></div>
@@ -195,7 +209,7 @@ function stainMap(d) {
         <div class="hm-weekdays">${FP_WEEKDAYS.map(w => `<span>${w}</span>`).join('')}</div>
         <div class="hm-grid" style="--weeks:${weeks.length}">${weeks.map(w => `<div class="hm-week">${w.map(cell).join('')}</div>`).join('')}</div>
       </div>
-      <div class="hm-legend"><span>کم</span>${[0, 1, 2, 3, 4].map(l => `<i class="hm-day l${l}"></i>`).join('')}<span>زیاد</span></div>
+      <div class="hm-legend"><span>کم</span>${[0, 1, 2, 3, 4].map(l => `<i class="hm-day l${l}" ${l ? `style="--c:${legendColor}"` : ''}></i>`).join('')}<span>زیاد</span>${who === 'all' ? '<small>رنگ هر روز = کسی که اون روز بیشتر زده</small>' : ''}</div>
     </div>
     ${detail}
     <div class="fs-facts">
