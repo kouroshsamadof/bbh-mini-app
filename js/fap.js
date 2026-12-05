@@ -250,7 +250,6 @@ function perksCard(me) {
     <div class="card-head"><h2>نشان‌ها</h2><span class="chip">${toFa(got)} از ${toFa(list.length)}</span></div>
     <div class="fp-perk-grid">${list.map(p => `<button class="fp-perk ${p.got ? 'got' : ''}" data-fp="perk" data-k="${p.key}" aria-label="${e(p.name)}">
       <span class="fp-perk-ic">${p.got ? p.emoji : '🔒'}</span><b>${e(p.name)}</b><small>${e(p.how)}</small></button>`).join('')}</div>
-    <p class="fp-perk-note">سه نشان آخرت روی شیشه‌ت چسبیده.</p>
   </section>`;
 }
 
