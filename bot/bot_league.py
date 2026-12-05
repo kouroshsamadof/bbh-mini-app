@@ -264,6 +264,44 @@ def make_leaguestart(is_master):
     return cmd_leaguestart
 
 
+# ---------------------------------------------------------------- one-time release teaser
+# Posted once to the crew group shortly after a deploy that carries it. Change RELEASE_KEY for the
+# next teaser; the setting remembers which ones already went out, so restarts never repeat it.
+RELEASE_KEY = "release_2026_12_05"
+RELEASE_TEASER = (
+    "📦 دیشب یه چیزی وارد اپ شد…\n\n"
+    "🔒 یه تب جدید که اسمش رو نمی‌گیم.\n"
+    "🃏 یه دسته کارت که هنوز کسی ندیده — بعضی‌هاش Legendaryان.\n"
+    "🫙 یه شیشه که منتظره پر شه.\n"
+    "👀 و یه چیزایی که فقط وقتی جلوی چشمت باشه می‌فهمی.\n\n"
+    "سؤال نپرسید. فقط اپ رو باز کنید."
+)
+
+
+def _crew_chat():
+    """Where the crew talks: the league group if set, else the group the bot last ran a case in."""
+    chat = _chat_id()
+    if chat:
+        return chat
+    row = conn().execute("SELECT chat_id FROM strike_votes WHERE chat_id < 0 ORDER BY id DESC LIMIT 1").fetchone()
+    return row[0] if row else None
+
+
+async def announce_release(context: ContextTypes.DEFAULT_TYPE):
+    if not _db or _db.get_setting(RELEASE_KEY):
+        return
+    chat = _crew_chat()
+    if not chat:
+        logger.info("release teaser: no crew group known yet")
+        return
+    try:
+        await context.bot.send_message(chat, RELEASE_TEASER, reply_markup=_button("باز کن 👀"))
+    except Exception:
+        logger.warning("release teaser failed; will try on the next start")
+        return
+    _db.set_setting(RELEASE_KEY, "sent")
+
+
 def register(app, db, is_master):
     """Call from bot.main() after the Application is built."""
     global _db
@@ -274,3 +312,4 @@ def register(app, db, is_master):
     app.job_queue.run_repeating(league_tick, interval=60, first=20, name="league-tick")
     app.job_queue.run_daily(league_reminder, time=dtime(21, 0, tzinfo=league.TZ), name="league-reminder")
     app.job_queue.run_daily(league_standings, time=dtime(23, 30, tzinfo=league.TZ), name="league-standings")
+    app.job_queue.run_once(announce_release, when=30, name="release-teaser")

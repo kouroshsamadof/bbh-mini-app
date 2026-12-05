@@ -47,6 +47,7 @@ jobs:
           "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_league.py'
           "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_league_api.py'
           "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_kudos.py'
+          "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_bot_league.py'
           for script in bot/test_scoring.py bot/test_stats.py; do
             "$RUNNER_TEMP/azizam-tests/bin/python" "$script"
           done

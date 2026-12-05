@@ -108,6 +108,21 @@ class LeagueStartCommand(unittest.TestCase):
         else:
             self.assertIn("❌", text)
 
+class ReleaseTeaser(BotLeague):
+    def test_posts_once_to_the_crew_group(self):
+        self.db.set_setting("league_chat_id", "-100777")
+        asyncio.run(bot_league.announce_release(self.ctx))
+        asyncio.run(bot_league.announce_release(self.ctx))        # a restart: not again
+        self.assertEqual(self.sent.await_count, 1)
+        chat, text = self.sent.await_args.args[:2]
+        self.assertEqual(chat, -100777)
+        self.assertIn("اپ رو باز کنید", text)
+
+    def test_waits_until_a_group_is_known(self):
+        asyncio.run(bot_league.announce_release(self.ctx))
+        self.sent.assert_not_awaited()
+        self.assertIsNone(self.db.get_setting(bot_league.RELEASE_KEY))
+
 
 if __name__ == "__main__":
     unittest.main()
