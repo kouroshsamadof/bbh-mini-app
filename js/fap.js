@@ -317,13 +317,19 @@ function renderFap() {
   if (!d) { box.innerHTML = '<div class="card"><div class="empty-state">⏳ در حال شمردن…</div></div>'; return; }
   if (d.forbidden) { box.innerHTML = '<div class="card"><div class="empty-state">جق‌شمار فقط برای اعضای ثبت‌نام‌شده‌ست.</div></div>'; return; }
   const c = d.crew;
-  box.innerHTML = `<div class="fp-hero">
-      <button class="fp-mute ${d.muted ? '' : 'on'}" data-fp="mute" aria-pressed="${!d.muted}" aria-label="اعلان‌های جق">${d.muted ? '🔕' : '🔔'}</button>
-      <div><div class="fp-hero-title">💦 جق‌شمار</div><div class="fp-hero-sub">امروز ${toFa(c.today)} بار در جمع، این ماه ${toFa(c.month)} بار، ${toFa(c.jars)} شیشه‌ی پر</div></div>
-      <span class="fp-hero-jar">${jarSvg(0.65)}</span>
-    </div>
+  const run = d.me.runningSince;
+  // the stopwatch is the page's main action: one big button in the header
+  box.innerHTML = `<section class="fp-main ${run ? 'running' : ''}">
+      <div class="fp-main-top"><span class="fp-hero-title">💦 جق‌شمار</span>
+        <button class="fp-mute ${d.muted ? '' : 'on'}" data-fp="mute" aria-pressed="${!d.muted}" aria-label="اعلان‌های جق">${d.muted ? '🔕' : '🔔'}</button></div>
+      <button class="fp-big" data-fp="${run ? 'stop' : 'start'}" aria-label="${run ? 'تمام شد' : 'شروع'}">
+        <span class="fp-ring"></span>
+        <span class="fp-big-in">${run ? `<b id="fpClock">${fpDur((Date.now() - Date.parse(run)) / 1000)}</b><small>تمام شد 💦</small>` : '<b class="fp-go">🍆</b><small>شروع</small>'}</span>
+      </button>
+      ${run ? '<button class="fp-main-link" data-fp="cancel">لغو، اشتباهی زدم</button>' : '<button class="fp-main-link" data-fp="log">یادم رفت تایمر بزنم</button>'}
+      <div class="fp-hero-sub">امروز ${toFa(c.today)} بار در جمع، این ماه ${toFa(c.month)} بار، ${toFa(c.jars)} شیشه‌ی پر</div>
+    </section>
     ${liveCard(d)}
-    ${stopwatchCard(d)}
     ${jarCard(d)}
     ${statsCard(d.me)}
     ${window.cardsPreview ? cardsPreview(d) : perksCard(d.me)}

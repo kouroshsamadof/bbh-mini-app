@@ -238,3 +238,21 @@
 .fp-cheer-mini{display:inline-flex;align-items:center;gap:2px;height:26px;padding:0 8px;border-radius:999px;border:0;background:color-mix(in srgb,#f39c12 22%,transparent);font-size:.85rem}
 .fp-cheer-mini small{font-size:.65rem;font-weight:900;color:#d35400}
 .fp-cheer-mini:active{transform:scale(.92)}
+
+/* the stopwatch as the page's main action */
+.fp-main{position:relative;overflow:hidden;display:grid;justify-items:center;gap:10px;padding:14px 16px 18px;margin:6px 0 14px;border-radius:26px;background:linear-gradient(160deg,#8e44ad,#c0569e);color:#fff;box-shadow:0 5px 0 #6c3483;text-align:center}
+.fp-main::before{content:"";position:absolute;width:220px;height:220px;border-radius:50%;left:-80px;top:-90px;background:rgb(255 255 255 / .12)}
+.fp-main>*{position:relative}
+.fp-main-top{display:flex;align-items:center;justify-content:space-between;width:100%}
+.fp-main .fp-hero-title{font-size:1.25rem}
+.fp-main .fp-mute{display:grid;place-items:center;width:38px;height:38px;padding:0;border-radius:50%;border:0;background:rgb(255 255 255 / .18);font-size:1rem}
+.fp-main .fp-big{width:176px;height:176px;background:radial-gradient(circle at 40% 30%,#fff 0,#f3e6fa 60%,#e2c8f0);color:#6c3483;box-shadow:0 7px 0 #5b2c6f,0 0 0 8px rgb(255 255 255 / .15)}
+.fp-main .fp-big:active{transform:translateY(6px);box-shadow:0 1px 0 #5b2c6f,0 0 0 8px rgb(255 255 255 / .15)}
+.fp-main .fp-big .fp-go{font-size:4.2rem}
+.fp-main .fp-big small{font-size:1rem}
+.fp-main.running .fp-big{background:radial-gradient(circle at 40% 30%,#ff7b6b,#e74c3c 60%,#c0392b);color:#fff;box-shadow:0 7px 0 #922b21,0 0 0 8px rgb(255 255 255 / .15)}
+.fp-main.running .fp-big b{font-size:2.6rem}
+.fp-main.running .fp-ring{border-color:#fff;border-top-color:transparent;animation:fp-spin 1.2s linear infinite}
+.fp-main.running .fp-big-in{animation:fp-pulse 1s ease-in-out infinite}
+.fp-main-link{border:0;background:none;color:#fff;font-weight:900;font-size:.85rem;text-decoration:underline;text-underline-offset:3px;opacity:.9}
+.fp-main .fp-hero-sub{font-size:.78rem;opacity:.85}
