@@ -188,3 +188,33 @@ body.tc-holding #cardsBox *{animation-play-state:paused !important}
 .deck-mini .tc-holo,.deck-mini .r-legendary .tc-face,.deck-mini .tc-front .tc-glare{animation:none !important}
 .deck-mini:nth-child(1){transform:rotate(-2deg)}.deck-mini:nth-child(3){transform:rotate(2deg)}
 .deck-mini:nth-child(2){transform:translateY(-4px)}
+
+/* locked cards: "who's that card?" — the art as a silhouette, name hidden, how to unlock */
+.tc-mystery{display:flex;flex-direction:column;gap:2.4cqi;align-items:stretch;justify-content:flex-start;text-align:start}
+.tc-mystery::before{background:linear-gradient(180deg,#2a1442,#1a0c2c)}
+.tc-mystery>*{position:relative;z-index:1}
+.tc-mystery .tc-top{color:#cdb8ea}
+.tc-mystery .tc-top b{letter-spacing:.1em;opacity:.8}
+.tc-mystery .tc-top span{color:#bfa6e0}
+.tc-silhouette{background:radial-gradient(circle at 50% 45%,#5b2a86,#2a1442 75%);box-shadow:inset 0 0 0 1cqi rgb(255 255 255 / .12),inset 0 1.5cqi 4cqi rgb(0 0 0 / .4)}
+.tc-silhouette .tc-img,.tc-silhouette .tc-emoji{filter:brightness(0) saturate(0);opacity:.6;mix-blend-mode:multiply}
+.tc-silhouette .tc-img{mix-blend-mode:normal;opacity:.55}
+.tc-q{position:absolute;inset:0;display:grid;place-items:center;font-size:30cqi;font-weight:900;color:#fff;text-shadow:0 0 6cqi #c995f0,0 0 14cqi #8e44ad;animation:tc-q 2.6s ease-in-out infinite}
+@keyframes tc-q{50%{transform:scale(1.08);text-shadow:0 0 9cqi #e2c2ff,0 0 18cqi #a66bd3}}
+.tc-how{flex:1;display:flex;align-items:center;gap:2.4cqi;margin:0 3.4cqi;padding:2.6cqi 3cqi;border-radius:2.4cqi;background:rgb(255 255 255 / .07);border:.6cqi dashed rgb(255 255 255 / .18);color:#efe4ff}
+.tc-how svg{flex:none;width:7cqi;height:7cqi;stroke-width:2.6;color:#f3c623}
+.tc-how b{font-size:5.4cqi;font-weight:900;line-height:1.45}
+.tc-mystery .tc-foot{color:#b9a3d6}
+.tc.locked .tc-mystery{filter:none}
+.tc-grid .tc-q,.deck-mini .tc-q{animation:none}
+@media (prefers-reduced-motion:reduce){.tc-q{animation:none}}
+
+/* centred card text */
+.tc-text{align-items:center;justify-content:center;text-align:center}
+.tc-how{flex-direction:column;justify-content:center;text-align:center;gap:1.6cqi}
+/* locked art: a dark, blurred hint of the real picture instead of a solid black box */
+.tc-silhouette .tc-img{filter:blur(2.2cqi) brightness(.42) saturate(.7);opacity:1;transform:scale(1.08)}
+.tc-silhouette .tc-emoji{filter:blur(1.5cqi) brightness(.5);opacity:.7}
+/* rarity filter: the shared switcher, gold on this page */
+#cardsBox .seg{--seg:#8e44ad;--seg-d:#6c3483}
+#cardsBox .seg .seg-btn{font-size:.72rem;padding:0 2px}

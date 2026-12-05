@@ -38,11 +38,17 @@ function cardHtml(p, total, opts = {}) {
       <div class="tc-back-ring"><span>💦</span></div>
       <b>جق‌شمار</b><small>BBH Brotherhood</small>
       ${opts.big && p.got ? `<div class="tc-back-info"><span><bdi>${r.fa}</bdi></span><span>${owners.length ? e(owners.join('، ')) : '—'}</span></div>` : ''}
-      ${!p.got ? `<div class="tc-lock">🔒<small>${e(p.how)}</small></div>` : ''}
       <i class="tc-glare"></i>
     </div>`;
+  // a locked card shows a "who's that card?" face: its art as a silhouette, the name hidden
+  const mystery = `<div class="tc-face tc-back tc-mystery">
+      <div class="tc-top"><b>؟؟؟</b><span class="tc-rarity"><bdi>${r.fa} ${r.gem}</bdi></span></div>
+      <div class="tc-art tc-silhouette">${cardArt(p, 'tc-img') || `<span class="tc-emoji">${p.emoji}</span>`}<span class="tc-q">?</span></div>
+      <div class="tc-how">${i('lock')}<b>${e(p.how)}</b></div>
+      <div class="tc-foot"><span>${owners.length ? `${toFa(owners.length)} نفر دارن` : 'هنوز کسی نداره'}</span><span>${cardNo(p, total)}</span></div>
+    </div>`;
   return `<div class="tc r-${p.rarity} ${p.got ? 'got' : 'locked'} ${opts.big ? 'big' : ''}" data-card="${p.key}" ${opts.big ? '' : `role="button" tabindex="0" aria-label="${e(p.name)}، ${r.fa}${p.got ? '' : '، قفل'}"`}>
-    <div class="tc-inner">${front}${back}</div>
+    <div class="tc-inner">${front}${p.got ? back : mystery}</div>
   </div>`;
 }
 
@@ -56,14 +62,13 @@ function cardsView() {
     return `<span class="tc-count r-${r}"><i>${RARITY[r].gem}</i><bdi>${RARITY[r].fa}</bdi><b>${toFa(all.filter(p => p.got).length)}/${toFa(all.length)}</b></span>`;
   }).join('');
   const shown = list.filter(p => cards.filter === 'all' || p.rarity === cards.filter);
-  const tabs = [['all', 'All']].concat(RARITY_ORDER.map(r => [r, RARITY[r].fa]))
-    .map(([k, l]) => `<button class="tc-tab ${cards.filter === k ? 'on' : ''} ${k !== 'all' ? 'r-' + k : ''}" data-tc="filter" data-k="${k}">${l}</button>`).join('');
+  const tabs = segmented('data-tc-filter', [['all', 'All']].concat(RARITY_ORDER.map(r => [r, `<bdi>${RARITY[r].fa}</bdi>`])), cards.filter);
   return `${heading('دستاوردها', `${toFa(got.length)} از ${toFa(total)} کارت`)}
     <section class="tc-summary">
       <div class="tc-progress"><span style="width:${total ? got.length / total * 100 : 0}%"></span></div>
       <div class="tc-counts">${counts}</div>
     </section>
-    <div class="tc-tabs">${tabs}</div>
+    ${tabs}
     <div class="tc-cat"><span>${i('droplets')}</span><b>جق‌شمار</b><small>${toFa(got.length)}/${toFa(total)}</small></div>
     <div class="tc-grid">${shown.map(p => cardHtml(p, total)).join('')}</div>`;
 }
@@ -214,8 +219,8 @@ window.cardShowcase = () => {
 };
 
 document.addEventListener('click', ev => {
-  const t = ev.target.closest('[data-tc]');
-  if (t && t.dataset.tc === 'filter') { cards.filter = t.dataset.k; haptic('light'); renderCards(); return; }
+  const f = ev.target.closest('[data-tc-filter]');
+  if (f) { cards.filter = f.dataset.tcFilter; haptic('light'); renderCards(); return; }
   const c = ev.target.closest('.tc-grid [data-card]');
   if (c) openCard(c.dataset.card);
 });
