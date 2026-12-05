@@ -402,6 +402,19 @@ def get_strike_votes(chat_id: int | None = None, user_id=None, history=False):
             "SELECT vote FROM strike_vote_votes WHERE strike_id = ? AND user_id = ?", (d["id"], user_id)
         ).fetchone()
         d["my_vote"] = mine["vote"] if mine else None
+        if d["status"] == "closed" and d["winner"] == "strike" and not d.get("appeal_of"):
+            d["strike_live"] = strike_cases.case_strike_id(_get_conn(), r) is not None
+        if d.get("appeal_of"):
+            # what is being appealed, so the ballot can say which case this is about
+            o = _get_conn().execute(
+                "SELECT id, reason, proposer_name, closes_at, winner FROM strike_votes WHERE id = ?", (d["appeal_of"],)
+            ).fetchone()
+            if o:
+                oc = {vr["vote"]: vr["c"] for vr in _get_conn().execute(
+                    "SELECT vote, COUNT(*) AS c FROM strike_vote_votes WHERE strike_id = ? GROUP BY vote", (o["id"],))}
+                d["original"] = {"id": o["id"], "reason": o["reason"], "proposer_name": o["proposer_name"],
+                                 "closes_at": strike_cases.timestamp(strike_cases.parse_time(o["closes_at"])),
+                                 "strikes": oc.get("strike", 0), "clears": oc.get("clear", 0)}
         d["closes_at"] = strike_cases.timestamp(strike_cases.parse_time(d["closes_at"]))
         d["created_at"] = strike_cases.timestamp(strike_cases.parse_time(d["created_at"]))
         result.append(d)

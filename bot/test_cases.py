@@ -199,7 +199,8 @@ class MemberCases(unittest.TestCase):
     def test_appeal_of_a_strike_from_before_linking_removes_that_one(self):
         old = self.strike_202()
         with self.db._conn:   # as if it was recorded before points.case_id existed
-            self.db._conn.execute("UPDATE points SET case_id = NULL WHERE case_id = ?", (old,))
+            self.db._conn.execute("UPDATE points SET case_id = NULL, created_at = '2026-11-20T10:00:05+00:00' WHERE case_id = ?", (old,))
+            self.db._conn.execute("UPDATE strike_votes SET closes_at = '2026-11-20T10:00:00+00:00' WHERE id = ?", (old,))
         newer = self.strike_202()
         appeal = self.request("POST", "/api/strike-appeal", {"case_id": old}, uid=303)[1]["vid"]
         self.request("POST", "/api/strike-vote-vote", {"vid": appeal, "vote": "clear"}, uid=101)
@@ -207,6 +208,30 @@ class MemberCases(unittest.TestCase):
         self.request("GET", "/api/strike-votes")
         left = self.db._conn.execute("SELECT case_id FROM points WHERE type = 'strike' AND target_id = 202").fetchall()
         self.assertEqual([r["case_id"] for r in left], [newer])
+
+    def test_appeal_never_removes_a_different_strike(self):
+        # Case A gives a strike; a later forgiven case B takes A's strike away (the "forgiveness
+        # removes one earlier strike" rule). Appealing A must then not remove yet another strike.
+        a = self.strike_202()
+        self.db.add_point(202, "عضو دوم", 0, 999, "مدیر", "strike", "admin")
+        self.db.add_point(202, "عضو دوم", 0, 999, "مدیر", "strike", "admin later")
+        with self.db._conn:   # forgiveness took A's strike
+            self.db._conn.execute("DELETE FROM points WHERE case_id = ?", (a,))
+        self.assertEqual(self.strikes_of(202), 2)
+        status, body = self.request("POST", "/api/strike-appeal", {"case_id": a}, uid=303)
+        self.assertEqual((status, body.get("error")), (409, "no strike to remove"))
+        _, listed = self.request("GET", "/api/strike-votes")
+        hist = next(h for h in listed["history"] if h["id"] == a)
+        self.assertFalse(hist["strike_live"])   # the app hides the appeal button
+        # and an appeal opened while the strike existed, whose strike vanished meanwhile, removes nothing
+        b = self.strike_202()
+        appeal = self.request("POST", "/api/strike-appeal", {"case_id": b}, uid=303)[1]["vid"]
+        self.request("POST", "/api/strike-vote-vote", {"vid": appeal, "vote": "clear"}, uid=101)
+        with self.db._conn:
+            self.db._conn.execute("DELETE FROM points WHERE case_id = ?", (b,))
+        self.expire(appeal)
+        self.request("GET", "/api/strike-votes")
+        self.assertEqual(self.strikes_of(202), 2)
 
     def test_tied_or_silent_appeal_keeps_the_strike(self):
         orig = self.strike_202()

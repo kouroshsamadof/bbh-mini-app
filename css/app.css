@@ -499,3 +499,13 @@ dialog.closing::backdrop{animation:fade-out 240ms ease forwards}
 .settings-row .row-value.on{color:var(--green)}
 .settings-row .row-value+svg{margin-inline-start:0}
 
+
+/* The case an appeal is about, quoted inside the appeal ballot */
+.appealed-case{display:grid;gap:6px;padding:12px 14px;border:2px dashed color-mix(in srgb,var(--blue) 45%,var(--line));border-radius:18px;background:color-mix(in srgb,var(--blue) 7%,transparent)}
+.appealed-head{display:flex;align-items:center;gap:6px;font-size:.8125rem;font-weight:900;color:var(--blue-d)}
+.appealed-head svg{width:16px;height:16px}
+.appealed-head em{margin-inline-start:auto;font-style:normal;color:var(--muted);font-weight:800}
+.appealed-case p{margin:0;font-weight:800;line-height:1.7;overflow-wrap:anywhere}
+.appealed-case small{color:var(--muted);font-weight:700;font-size:.78rem;line-height:1.6}
+.appealed-case .appeal-ask{font-weight:900;font-size:1rem;margin-top:2px}
+.case-reason small{display:block;color:var(--muted);font-size:.72rem;font-weight:800}

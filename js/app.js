@@ -314,8 +314,8 @@ function ballot(c, featured = false) {
   return `<article class="ballot ${featured ? 'featured' : ''}" data-voted="${voted || ''}">
     <div class="ballot-top"><span class="case-ref">${c.appeal_of ? `${i('refresh-cw')}تجدیدنظر پرونده‌ی ${toFa(c.appeal_of)}` : `پرونده‌ی ${toFa(c.id)}`}</span><span class="badge ${voted ? 'green' : ''}">${voted ? i('check') + 'رأی‌ات ثبت شده' : own ? 'درباره‌ی توست' : 'منتظر رأی تو'}</span></div>
     ${person(target, `${c.appeal_of ? 'درخواست از' : 'ثبت‌شده توسط'} ${e(c.proposer_name || nameOf(c.proposer_id))}`)}
-    ${c.appeal_of ? `<p class="appeal-question">استرایک پرونده‌ی ${toFa(c.appeal_of)} پاک شود؟ <small>برای پاک شدن، «پاک شود» باید بیشتر باشد.</small></p>` : ''}
-    ${c.reason ? `<p class="case-reason">${e(c.reason)}</p>` : ''}
+    ${c.appeal_of ? appealedCase(c) : ''}
+    ${c.reason ? `<p class="case-reason">${c.appeal_of ? '<small>دلیل تجدیدنظر</small>' : ''}${e(c.reason)}</p>` : ''}
     ${own ? `<div class="note blue">این ${c.appeal_of ? 'تجدیدنظر' : 'پرونده'} درباره‌ی توست؛ نمی‌توانی رأی بدهی.</div>` : `<div class="vote-options">
       ${['strike', 'clear'].map(ch => `<button class="vote-button" data-choice="${ch}" aria-pressed="${voted === ch}" data-action="vote" data-case="${c.id}" ${left ? '' : 'disabled'}>
         <span><i class="vote-ic">${i(voted === ch ? 'check' : labels[ch][1])}</i>${labels[ch][0]}</span><b>${toFa(ch === 'strike' ? c.strikes : c.clears)}</b></button>`).join('')}
@@ -381,6 +381,18 @@ function casesView() {
       <div class="button-row"><button class="btn soft" data-action="admin-unstrike">حذف یک استرایک</button><button class="btn danger" data-action="admin-clear">پاک کردن همه</button></div></details>` : ''}`;
 }
 
+/* The case an appeal is about, quoted inside the appeal's ballot so voters know which strike it is. */
+function appealedCase(c) {
+  const o = c.original || [...state.history, ...state.cases].find(x => x.id === c.appeal_of) || { id: c.appeal_of };
+  const tally = (o.strikes || o.clears) ? `${toFa(o.strikes || 0)} استرایک، ${toFa(o.clears || 0)} بخشش` : '';
+  return `<div class="appealed-case">
+    <div class="appealed-head">${i('scale')}<span>پرونده‌ی ${toFa(o.id)}${o.closes_at ? ` · ${fmtDate(o.closes_at)}` : ''}</span>${tally ? `<em>${tally}</em>` : ''}</div>
+    ${o.reason ? `<p>«${e(o.reason)}»</p>` : ''}
+    ${o.proposer_name ? `<small>شاکی: ${e(o.proposer_name)} — نتیجه: یک استرایک برای ${e(c.target_name || nameOf(c.target_id))}</small>` : ''}
+    <strong class="appeal-ask">این استرایک پاک شود؟</strong>
+    <small class="appeal-rule">«پاک شود» باید بیشتر از «بماند» باشد؛ مساوی یعنی استرایک می‌ماند.</small>
+  </div>`;
+}
 function historyCard(c) {
   const labels = CHOICES[c.appeal_of ? 'appeal' : 'case'];
   const result = c.appeal_of
@@ -390,6 +402,8 @@ function historyCard(c) {
   const appeal = !c.appeal_of && [...state.cases, ...state.history].find(x => x.appeal_of === c.id);
   const appealLine = appeal
     ? `<p class="appeal-status">${i('refresh-cw')}${appeal.status === 'open' ? 'تجدیدنظر در حال رأی‌گیری است' : appeal.winner === 'clear' ? 'با تجدیدنظر، این استرایک پاک شد' : 'تجدیدنظر شد؛ استرایک ماند'}</p>`
+    : c.winner === 'strike' && !c.appeal_of && c.strike_live === false
+      ? `<p class="appeal-status">${i('check')}این استرایک بعداً پاک شده</p>`
     : c.winner === 'strike' && !c.appeal_of && state.mode === 'live'
       ? `<button class="btn soft wide appeal-btn" data-action="appeal" data-case="${c.id}">${i('refresh-cw')}درخواست تجدیدنظر</button>` : '';
   return `<article class="history-card ${c.appeal_of ? 'is-appeal' : ''}">
@@ -1138,6 +1152,16 @@ async function init() {
   if (fromUrl) history.replaceState({ screen: 'home' }, '', location.pathname);
   if (wanted && TITLES[wanted] && wanted !== 'home') showScreen(wanted);
   readPushState().then(() => { if (state.screen === 'home' || state.screen === 'me') render(); });
-  setInterval(() => { if (document.visibilityState === 'visible' && state.mode === 'live' && !sheet().open) refresh(); }, 60000);
+  // Live counts: every 15s while a case is open (others' votes show up quickly), otherwise every
+  // minute, and right away when the app comes back from the background (phones pause timers there).
+  let lastRefresh = Date.now();
+  const quietRefresh = () => { lastRefresh = Date.now(); refresh(); };
+  setInterval(() => {
+    if (document.visibilityState !== 'visible' || state.mode !== 'live' || sheet().open) return;
+    if (Date.now() - lastRefresh >= (state.cases.length ? 15000 : 60000)) quietRefresh();
+  }, 5000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.mode === 'live' && Date.now() - lastRefresh > 5000) quietRefresh();
+  });
 }
 document.addEventListener('DOMContentLoaded', init);
