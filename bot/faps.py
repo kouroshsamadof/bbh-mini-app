@@ -15,6 +15,8 @@ import league   # time zone and local day
 JAR_SIZE = 10                # sessions per jar
 MIN_SECONDS = 10             # shorter than this is an accidental tap: discarded
 MAX_SECONDS = 3 * 3600       # a forgotten stopwatch is capped at 3 hours
+FORGOTTEN_SECONDS = 90 * 60  # past this a stopwatch is "forgotten": not live, and stopping it
+                             # counts for the jar but not as a timed session (no fake marathon)
 MAX_LOG_MINUTES = 180
 MAX_LOG_DAYS = 2             # a forgotten session can be logged up to 2 days back
 CALENDAR_DAYS = 7 * 17       # the crew calendar: 17 weeks
@@ -103,7 +105,7 @@ def cheer(conn, user_id, target_id, now=None):
     if target_id == user_id:
         raise FapError("cheer someone else")
     row = _running(conn, target_id)
-    if not row or (now - _parse(row["started_at"])).total_seconds() > MAX_SECONDS:
+    if not row or (now - _parse(row["started_at"])).total_seconds() > FORGOTTEN_SECONDS:
         raise FapError("not running", 409)
     with conn:
         if _recent_event(conn, user_id, "cheer", now - timedelta(seconds=CHEER_GAP_SECONDS), target_id):
@@ -147,9 +149,10 @@ def stop(conn, user_id, now=None):
             conn.execute("UPDATE fap_sessions SET status = 'cancelled', ended_at = ? WHERE id = ?", (_iso(now), row["id"]))
             _event(conn, user_id, "cancel", now)
         else:
+            forgotten = seconds > FORGOTTEN_SECONDS
             seconds = min(seconds, MAX_SECONDS)
-            conn.execute("UPDATE fap_sessions SET status = 'done', ended_at = ?, seconds = ?, day = ? WHERE id = ?",
-                         (_iso(now), seconds, league.local_today(now).isoformat(), row["id"]))
+            conn.execute("UPDATE fap_sessions SET status = 'done', ended_at = ?, seconds = ?, day = ?, logged = ? WHERE id = ?",
+                         (_iso(now), seconds, league.local_today(now).isoformat(), int(forgotten), row["id"]))
     if too_short:
         raise FapError("too short", 422)
     return _result(conn, user_id, before, seconds, had, now)
@@ -301,7 +304,7 @@ def overview(conn, user_id, names, now=None):
     for r in rows:
         by_user.setdefault(r["user_id"], []).append(r)
     earned = {uid: perks_of(rs, today) for uid, rs in by_user.items()}
-    fresh = _iso(now - timedelta(seconds=MAX_SECONDS))    # a stopwatch left on for hours isn't "live"
+    fresh = _iso(now - timedelta(seconds=FORGOTTEN_SECONDS))    # a forgotten stopwatch isn't "live"
     running = {r["user_id"]: r["started_at"] for r in conn.execute(
         "SELECT user_id, started_at FROM fap_sessions WHERE status = 'running' AND started_at >= ?", (fresh,))}
 

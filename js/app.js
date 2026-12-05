@@ -177,9 +177,9 @@ async function loadSnapshot(keepMode) {
 async function refresh() {
   await loadAll();
   render();
-  if (window.loadLeague) { await window.loadLeague(); if (state.screen === 'league') window.renderLeague?.(); else window.renderHomeLeague?.(); }
+  if (window.loadLeague) { await window.loadLeague(); if (state.screen === 'league') { window.renderLeague?.(); window.loadLeagueFeed?.(); } else window.renderHomeLeague?.(); }
   // the fap tab's live state also drives the red dot on its tab and the banner on home
-  if (window.loadFap) { await window.loadFap(); if (state.screen === 'fap') window.renderFap?.(); else if (state.screen === 'home') render(); }
+  if (window.loadFap) { const changed = await window.loadFap(); if (changed && state.screen === 'fap') window.renderFap?.(); else if (changed && state.screen === 'home') render(); }
 }
 
 function renderStatus() {

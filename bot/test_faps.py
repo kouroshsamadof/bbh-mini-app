@@ -62,6 +62,11 @@ class FapLogic(unittest.TestCase):
         self.assertEqual(faps.overview(self.conn, 1, NAMES, at(self.day, 11))["me"]["count"], 0)
         faps.start(self.conn, 1, at(self.day, 1))
         self.assertEqual(faps.stop(self.conn, 1, at(self.day, 9))["seconds"], faps.MAX_SECONDS)
+        me = faps.overview(self.conn, 1, NAMES, at(self.day, 10))["me"]
+        self.assertEqual(me["count"], 1)                          # it fills the jar…
+        self.assertIsNone(me["longestSeconds"])                   # …but isn't a 3-hour marathon
+        faps.start(self.conn, 2, at(self.day, 10))
+        self.assertEqual(faps.overview(self.conn, 1, NAMES, at(self.day, 12))["live"], [])   # forgotten: not live
 
     def test_a_jar_fills_every_jar_size_sessions(self):
         for n in range(faps.JAR_SIZE - 1):

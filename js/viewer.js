@@ -85,7 +85,7 @@
   function onStart(ev) {
     if (ev.touches.length !== 1) { touch = null; return; }
     const t = ev.touches[0], now = Date.now();
-    if (touch && now - touch.tapAt < 280 && ev.target.classList.contains('pv-img')) { toggleZoom(); touch = null; return; }
+    if (touch && touch.wasTap && now - touch.tapAt < 280 && ev.target.classList.contains('pv-img')) { toggleZoom(); touch = null; return; }
     touch = { x: t.clientX, y: t.clientY, dx: 0, dy: 0, tapAt: now };
   }
   function onMove(ev) {
@@ -103,9 +103,11 @@
     }
   }
   function onEnd() {
-    if (!touch || zoomed) return;
+    if (!touch) return;
+    if (zoomed) { touch.tapAt = Date.now(); touch.wasTap = Math.abs(touch.dx) < 10 && Math.abs(touch.dy) < 10; return; }
     const { dx, dy } = touch, img = box.querySelector('.pv-img');
     touch.tapAt = Date.now();
+    touch.wasTap = Math.abs(dx) < 10 && Math.abs(dy) < 10;
     box.style.removeProperty('--pv-fade');
     if (dy > 110 && dy > Math.abs(dx)) { close(); return; }
     img.style.transform = '';

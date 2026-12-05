@@ -25,9 +25,11 @@ async function loadFap() {
   fap.loading = true;
   const { status, body } = await api('/api/fap');
   fap.loading = false;
+  const before = JSON.stringify(fap.data);
   if (status === 200 && body) fap.data = body;
   else if (status === 403) fap.data = { forbidden: true };
   syncFapLive();
+  return JSON.stringify(fap.data) !== before;   // the 10s refresh only re-renders when something changed
 }
 
 /* ---------------------------------------------------------- the jar */
@@ -94,7 +96,7 @@ function jarCard(d) {
   const me = d.me, size = d.jarSize;
   const fill = me.jarFill / size;
   const shelf = me.jars
-    ? `<div class="fp-shelf" aria-label="${toFa(me.jars)} شیشه‌ی پر">${Array.from({ length: Math.min(me.jars, 8) }, (_, k) => `<span class="fp-mini" style="--k:${k}">${jarSvg(1, { age: 1 - k / Math.max(1, Math.min(me.jars, 8) - 1) })}</span>`).join('')}${me.jars > 8 ? `<b class="fp-more">×${toFa(me.jars)}</b>` : ''}</div>`
+    ? `<div class="fp-shelf ${fap.shelfShown ? 'settled' : ''}" aria-label="${toFa(me.jars)} شیشه‌ی پر">${Array.from({ length: Math.min(me.jars, 8) }, (_, k) => `<span class="fp-mini" style="--k:${k}">${jarSvg(1, { age: 1 - k / Math.max(1, Math.min(me.jars, 8) - 1) })}</span>`).join('')}${me.jars > 8 ? `<b class="fp-more">×${toFa(me.jars)}</b>` : ''}</div>`
     : '<p class="fp-shelf-empty">قفسه هنوز خالیه. اولین شیشه رو پر کن 🫙</p>';
   return `<section class="card fp-jar-card">
     <div class="fp-jar-wrap ${fill >= 0.85 ? 'stinky' : ''}">${jarSvg(fill, { big: true, label: `شیشه‌ی ${toFa(me.jars + 1)}`, stickers: (me.perks || []).slice(-3) })}</div>
@@ -137,26 +139,24 @@ function statsCard(me) {
       ${tile('ماراتن 🏃', fpDur(me.longestSeconds), 'green')}
       ${tile('آخرین بار', since, '')}
     </div>
-    ${me.recent.length ? `<details class="fp-recent"><summary>دفعه‌های اخیر</summary>${me.recent.map(r => `<div class="fp-rec"><span>${fpDay(r.day)}</span><b>${r.logged ? `${fpWords(r.seconds)} (دستی)` : fpDur(r.seconds)}</b><button class="icon-btn fp-del" data-fp="del" data-id="${r.id}" aria-label="پاک کردن">${i('x')}</button></div>`).join('')}</details>` : ''}
+    ${me.recent.length ? `<details class="fp-recent" ${fap.recentOpen ? 'open' : ''}><summary>دفعه‌های اخیر</summary>${me.recent.map(r => `<div class="fp-rec"><span>${fpDay(r.day)}</span><b>${r.logged ? `${fpWords(r.seconds)} (دستی)` : fpDur(r.seconds)}</b><button class="icon-btn fp-del" data-fp="del" data-id="${r.id}" aria-label="پاک کردن">${i('x')}</button></div>`).join('')}</details>` : ''}
   </section>`;
 }
 
-/* ---------------------------------------------------------- the bedsheet (crew calendar) */
-/* A contribution calendar drawn as a stained bedsheet: every day is a spot on the fabric, and the
-   more the crew (or the chosen person) did that day, the bigger, yellower and crustier the stain,
-   with coffee-ring edges and splatter. Weeks run right to left (newest on the left), Saturday on
-   top. Levels come from quartiles of the active days, so quiet and busy people both get a range. */
-const FP_WEEKDAYS = ['ش', 'ی', 'د', 'س', 'چ', 'پ', 'ج'];
-const fpSeed = day => { let h = 7; for (const ch of day) h = (h * 31 + ch.charCodeAt(0)) % 9973; return h; };
+/* ---------------------------------------------------------- crew calendar */
+/* A plain contribution calendar: one rounded square per day, five shades of purple. Weeks run
+   right to left (newest on the left), Saturday on top. Shades come from quartiles of the active
+   days, so a quiet person and a busy one both get the full range. Tap a day to see who. */
+const FP_WEEKDAYS = ['ش', '', 'د', '', 'چ', '', 'ج'];
 const fpMonth = day => new Date(day + 'T12:00:00').toLocaleDateString('fa-IR', { month: 'long' });
 
 function sheetStats(cal, val) {
   const wk = [0, 0, 0, 0, 0, 0, 0];
-  let best = null, dry = 0, run = 0, active = 0;
+  let best = 0, dry = 0, run = 0, active = 0;
   cal.forEach((c, k) => {
     const v = val(c);
     wk[k % 7] += v;
-    if (v) { active++; run = 0; if (!best || v > best.v) best = { v, day: c.day }; } else { run++; dry = Math.max(dry, run); }
+    if (v) { active++; run = 0; best = Math.max(best, v); } else { run++; dry = Math.max(dry, run); }
   });
   const top = wk.indexOf(Math.max(...wk));
   return { active, best, dry, topDay: wk[top] ? ['شنبه', 'یکشنبه', 'دوشنبه', 'سه‌شنبه', 'چهارشنبه', 'پنجشنبه', 'جمعه'][top] : null };
@@ -166,7 +166,6 @@ function stainMap(d) {
   const who = fap.who;
   const people = d.board.filter(c => c.count > 0);
   const val = c => who === 'all' ? c.count : (c.users[who] || 0);
-  // pad the current week with future days so every column is a full week
   const cal = d.calendar.slice();
   while (cal.length % 7) cal.push({ day: null, count: 0, users: {} });
   const vals = cal.filter(c => c.day).map(val).filter(Boolean).sort((a, b) => a - b);
@@ -175,44 +174,36 @@ function stainMap(d) {
   const level = v => !v ? 0 : v <= cuts[0] ? 1 : v <= cuts[1] ? 2 : v <= cuts[2] ? 3 : 4;
   const weeks = [];
   for (let k = 0; k < cal.length; k += 7) weeks.push(cal.slice(k, k + 7));
-  // a month name over the week where that month starts
-  let lastMonth = null;
-  const heads = weeks.map(w => { const m = fpMonth(w[0].day); const show = m !== lastMonth; lastMonth = m; return show ? m : ''; });
-  heads[0] = '';   // first column is usually a partial month: no label
-  const cell = c => {
-    if (!c.day) return '<span class="fs-day future"></span>';
-    const v = val(c), lvl = level(v), seed = fpSeed(c.day);
-    const stain = lvl ? `<i class="fs-stain" style="--rot:${seed % 360}deg;--a:${42 + seed % 17}%;--b:${55 + seed % 13}%;--c:${48 + seed % 19}%;--d:${51 + seed % 11}%"></i>${lvl >= 3 ? `<i class="fs-splat" style="--sx:${seed % 2 ? 1 : -1};--sy:${seed % 3 ? -1 : 1}"></i>` : ''}` : '';
-    return `<button class="fs-day l${lvl} ${c.day === d.today ? 'today' : ''} ${c.day === fap.sel ? 'sel' : ''}" data-fp="day" data-day="${c.day}" aria-label="${fpDay(c.day)}: ${toFa(v)}">${stain}</button>`;
-  };
+  let lastMonth = fpMonth(weeks[0][0].day);
+  const heads = weeks.map((w, k) => { const m = fpMonth(w[0].day); const show = k > 0 && m !== lastMonth; lastMonth = m; return show ? m : ''; });
+  const cell = c => c.day
+    ? `<button class="hm-day l${level(val(c))} ${c.day === d.today ? 'today' : ''} ${c.day === fap.sel ? 'sel' : ''}" data-fp="day" data-day="${c.day}" aria-label="${fpDay(c.day)}: ${toFa(val(c))}"></button>`
+    : '<span class="hm-day future"></span>';
   const chips = [`<button class="fp-who ${who === 'all' ? 'on' : ''}" data-fp="who" data-id="all">همه</button>`]
-    .concat(people.map(c => `<button class="fp-who ${String(who) === String(c.userId) ? 'on' : ''}" data-fp="who" data-id="${c.userId}">${avatarHtml(c.name, c.userId, 22)}${e(c.name)}</button>`)).join('');
+    .concat(people.map(c => `<button class="fp-who ${String(who) === String(c.userId) ? 'on' : ''}" data-fp="who" data-id="${c.userId}">${e(c.name)}</button>`)).join('');
   const st = sheetStats(d.calendar, val);
   const sel = fap.sel && d.calendar.find(c => c.day === fap.sel);
-  const selLine = sel
-    ? (() => {
-        const names = Object.entries(sel.users).sort((a, b) => b[1] - a[1]).map(([id, n]) => `<b>${e(d.board.find(x => x.userId === Number(id))?.name || 'یکی')}</b> ${toFa(n)}`);
-        return `<div class="fs-detail"><span>${fpDay(sel.day)}</span>${names.length ? names.join('، ') : 'تمیز تمیز، بدون لکه 🧼'}</div>`;
-      })()
-    : '<div class="fs-detail hint">روی هر لکه بزن ببین کار کی بوده 🔍</div>';
+  const detail = sel
+    ? `<div class="hm-detail"><b>${fpDay(sel.day)}</b><span>${Object.entries(sel.users).sort((a, b) => b[1] - a[1]).map(([id, n]) => `${e(d.board.find(x => x.userId === Number(id))?.name || 'یکی')} ${toFa(n)}`).join('، ') || 'هیچی 🧼'}</span></div>`
+    : '<div class="hm-detail hint">روی یه روز بزن ببین کی بوده</div>';
   return `<section class="card fp-map">
-    <div class="card-head"><h2>ملافه‌ی جمع</h2><span class="chip">${toFa(vals.reduce((a, b) => a + b, 0))} لکه</span></div>
+    <div class="card-head"><h2>تقویم جق</h2><span class="chip">${toFa(vals.reduce((a, b) => a + b, 0))} بار</span></div>
     <div class="fp-whos">${chips}</div>
-    <div class="fs-sheet">
-      <div class="fs-months" style="--weeks:${weeks.length}">${heads.map(h => `<span>${h}</span>`).join('')}</div>
-      <div class="fs-body">
-        <div class="fs-weekdays">${FP_WEEKDAYS.map((w, k) => `<span>${k % 2 ? '' : w}</span>`).join('')}</div>
-        <div class="fs-grid" style="--weeks:${weeks.length}">${weeks.map(w => `<div class="fs-week">${w.map(cell).join('')}</div>`).join('')}</div>
+    <div class="hm">
+      <div class="hm-months" style="--weeks:${weeks.length}">${heads.map(h => `<span>${h}</span>`).join('')}</div>
+      <div class="hm-body">
+        <div class="hm-weekdays">${FP_WEEKDAYS.map(w => `<span>${w}</span>`).join('')}</div>
+        <div class="hm-grid" style="--weeks:${weeks.length}">${weeks.map(w => `<div class="hm-week">${w.map(cell).join('')}</div>`).join('')}</div>
       </div>
+      <div class="hm-legend"><span>کم</span>${[0, 1, 2, 3, 4].map(l => `<i class="hm-day l${l}"></i>`).join('')}<span>زیاد</span></div>
     </div>
-    ${selLine}
+    ${detail}
     <div class="fs-facts">
-      <span><b>${toFa(st.active)}</b><small>روز با لکه</small></span>
-      <span><b>${st.best ? toFa(st.best.v) : '—'}</b><small>رکورد یک روز</small></span>
-      <span><b>${st.topDay || '—'}</b><small>شلوغ‌ترین روز هفته</small></span>
-      <span><b>${toFa(st.dry)} روز</b><small>طولانی‌ترین خشکسالی</small></span>
+      <span><b>${toFa(st.active)}</b><small>روز فعال</small></span>
+      <span><b>${st.best ? toFa(st.best) : '—'}</b><small>رکورد یک روز</small></span>
+      <span><b>${st.topDay || '—'}</b><small>پرکارترین روز</small></span>
+      <span><b>${toFa(st.dry)}</b><small>طولانی‌ترین وقفه (روز)</small></span>
     </div>
-    <div class="fs-legend"><span>تمیز</span>${[0, 1, 2, 3, 4].map(l => `<span class="fs-day l${l} demo">${l ? '<i class="fs-stain"></i>' : ''}</span>`).join('')}<span>فاجعه</span></div>
   </section>`;
 }
 
@@ -313,6 +304,8 @@ function renderFap() {
     ${perksCard(d.me)}
     ${boardCard(d)}
     ${stainMap(d)}`;
+  fap.shelfShown = true;   // the jars drop onto the shelf once, not on every refresh
+  box.querySelector('.fp-recent')?.addEventListener('toggle', ev => { fap.recentOpen = ev.target.open; });
   syncClock();
   syncFapLive();
 }
@@ -354,7 +347,7 @@ function celebrate(res, before) {
 }
 
 async function fapAction(path, payload) {
-  if (fap.busy) return null;
+  if (fap.busy) return { status: 0, body: null };   // a second tap while the first is in flight
   fap.busy = true;
   const res = await post(path, payload);
   fap.busy = false;

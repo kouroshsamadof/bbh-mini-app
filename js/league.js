@@ -107,6 +107,7 @@ async function leagueAction(path, payload, success) {
     await loadLeague();
     renderLeague();
     renderHomeLeague();
+    if (league.feed) loadFeed(false);   // the log shows the tick right away
     return body;
   }
   showToast('' + leagueErrorText(body && body.error, status));
@@ -370,7 +371,14 @@ async function loadFeed(older) {
   league.feedLoading = true;
   const { status, body } = await leagueRequest('/api/league/feed' + (before ? '?before=' + before : ''));
   league.feedLoading = false;
-  if (status === 200 && body) league.feed = older && league.feed ? { ...body, days: [...league.feed.days, ...body.days] } : body;
+  if (status === 200 && body) {
+    if (older && league.feed) league.feed = { ...body, days: [...league.feed.days, ...body.days] };
+    else if (league.feed && league.feed.seasonId === body.seasonId && body.days.length) {
+      // a refresh of the newest days: keep the older pages already loaded
+      const oldest = body.days[body.days.length - 1].day;
+      league.feed = { ...body, more: league.feed.more, days: [...body.days, ...league.feed.days.filter(d => d.day < oldest)] };
+    } else league.feed = body;
+  }
   if (state.screen === 'league') renderLeague();
 }
 
@@ -527,6 +535,7 @@ async function uploadPhoto(checkinId, file) {
   if (status === 200 && body && body.ok) {
     delete league.photoUrls[checkinId];
     showToast('عکس ثبت شد؛ اگر کسی کپ بگیرد، اول عکست را می‌بیند.');
+    if (league.feed) loadFeed(false);
     haptic('light');
     await loadLeague();
     renderLeague();
@@ -605,6 +614,7 @@ async function onLeagueShow() {
   if (league.data && league.data.season) loadFeed(false);
 }
 window.onLeagueShow = onLeagueShow;
+window.loadLeagueFeed = () => (league.data && league.data.season ? loadFeed(false) : null);
 
 document.addEventListener('click', async e => {
   const el = e.target.closest('[data-lg]');
