@@ -14,7 +14,7 @@ const RARITY = {
 const RARITY_ORDER = ['legendary', 'epic', 'rare', 'common'];
 /* Cards with their own artwork in assets/cards/<key>.jpg (the deck's illustrations); others show
    their emoji until art exists. */
-const CARD_ART = new Set([]);
+const CARD_ART = new Set(['first', 'double', 'quick', 'hattrick', 'marathon', 'owl', 'breakfast', 'jar1', 'iron', 'monk', 'jar5', 'century', 'pentakill', 'iron30', 'jar10']);
 const cardArt = (p, cls) => CARD_ART.has(p.key)
   ? `<img class="${cls}" src="assets/cards/${p.key}.jpg?v=1" alt="" loading="lazy" decoding="async" draggable="false">`
   : '';
