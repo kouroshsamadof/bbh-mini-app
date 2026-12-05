@@ -134,3 +134,17 @@ body.tc-holding #cardsBox *{animation-play-state:paused !important}
   .tc-inner{transition:none}
   .tc.big.revealing{animation:none}
 }
+
+/* home: your best card on display */
+.tc-showcase{display:flex;align-items:center;gap:14px;width:100%;padding:14px 16px;border-radius:22px;border:2px solid var(--line);background:var(--card);box-shadow:0 4px 0 var(--line);text-align:start;color:var(--text)}
+.tc-showcase.r-epic{border-color:color-mix(in srgb,#8e3fe0 55%,var(--line));box-shadow:0 4px 0 color-mix(in srgb,#8e3fe0 45%,var(--line))}
+.tc-showcase.r-legendary{border-color:#e6b422;box-shadow:0 4px 0 #b8860b;background:linear-gradient(135deg,color-mix(in srgb,#e6b422 10%,var(--card)),var(--card))}
+.tc-showcase.r-rare{border-color:color-mix(in srgb,#2f7df0 50%,var(--line))}
+.tc-showcase-card{flex:none;width:74px;transform:rotate(-6deg)}
+.tc-showcase-card .tc{pointer-events:none}
+.tc-showcase-text{flex:1;display:grid;gap:2px;min-width:0}
+.tc-showcase-text small{color:var(--muted);font-weight:800;font-size:.75rem}
+.tc-showcase-text b{font-size:1.1rem;font-weight:900}
+.tc-showcase-count{font-size:.8rem;font-weight:800;color:var(--muted)}
+.tc-showcase>svg{width:20px;height:20px;color:var(--muted)}
+.row-emoji{font-size:1.15rem;width:24px;text-align:center}

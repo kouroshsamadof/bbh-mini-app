@@ -164,10 +164,7 @@ function sheetStats(cal, val) {
 
 /* Each person's colour, the same everywhere (stable by user id). */
 const FP_COLORS = ['#a66bd3', '#1cb0f6', '#58cc02', '#ff9600', '#ff86d0', '#2ec5b6', '#ffc800', '#ff4b4b'];
-const fpColor = (d, uid) => {
-  const ids = d.board.map(c => c.userId).sort((a, b) => a - b);
-  return FP_COLORS[Math.max(0, ids.indexOf(uid)) % FP_COLORS.length];
-};
+const fpColor = (d, uid) => personColor(uid);   // same colour as their avatar (app.js)
 
 function stainMap(d) {
   const who = fap.who;

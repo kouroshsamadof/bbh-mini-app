@@ -168,10 +168,29 @@ window.revealCards = keys => {
 window.cardsPreview = d => {
   const list = d.me.perkList || [];
   const got = list.filter(p => p.got);
-  const fan = got.slice().sort((a, b) => RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity)).slice(0, 3);
+  const best = got.slice().sort((a, b) => RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity) || b.number - a.number).slice(0, 3);
+  const fan = best.length === 3 ? [best[1], best[2], best[0]] : best.slice().reverse();   // the best one on top, in the middle
   return `<button class="card tc-preview" data-go="cards">
-    <div class="tc-fan">${fan.length ? fan.map((p, k) => `<span class="tc-fan-card" style="--k:${k - (fan.length - 1) / 2}">${cardHtml(p, list.length)}</span>`).join('') : '<span class="tc-fan-card" style="--k:0"><div class="tc locked r-common"><div class="tc-inner"><div class="tc-face tc-back"><div class="tc-back-ring"><span>💦</span></div></div></div></div></span>'}</div>
+    <div class="tc-fan">${fan.length ? fan.map((p, k) => `<span class="tc-fan-card" style="--k:${fan.length === 3 ? [-1, 1, 0][k] : k - (fan.length - 1) / 2}">${cardHtml(p, list.length)}</span>`).join('') : '<span class="tc-fan-card" style="--k:0"><div class="tc locked r-common"><div class="tc-inner"><div class="tc-face tc-back"><div class="tc-back-ring"><span>💦</span></div></div></div></div></span>'}</div>
     <span class="tc-preview-text"><b>کلکسیون کارت‌ها 🃏</b><small>${toFa(got.length)} از ${toFa(list.length)} کارت${got.some(p => p.rarity === 'legendary') ? '، با افسانه‌ای!' : ''}</small></span>
+    ${i('chevron-left')}
+  </button>`;
+};
+
+/* Home: your best card on display (highest rarity, then the rarest number), and the way in. */
+window.cardShowcase = () => {
+  const d = typeof fap !== 'undefined' && fap.data;
+  if (!d || !d.me || !d.me.perkList) return '';
+  const list = d.me.perkList, got = list.filter(p => p.got);
+  const best = got.slice().sort((a, b) => RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity) || b.number - a.number)[0];
+  const card = best ? cardHtml(best, list.length) : '<div class="tc locked r-common"><div class="tc-inner"><div class="tc-face tc-back"><div class="tc-back-ring"><span>💦</span></div></div></div></div>';
+  return `<button class="tc-showcase ${best ? 'r-' + best.rarity : ''}" data-go="cards">
+    <span class="tc-showcase-card">${card}</span>
+    <span class="tc-showcase-text">
+      <small>${best ? `بهترین کارتت، ${RARITY[best.rarity].fa}` : 'کلکسیون کارت‌ها'}</small>
+      <b>${best ? `${best.emoji} ${e(best.name)}` : 'هنوز کارتی نداری'}</b>
+      <span class="tc-showcase-count">🃏 ${toFa(got.length)} از ${toFa(list.length)} کارت</span>
+    </span>
     ${i('chevron-left')}
   </button>`;
 };

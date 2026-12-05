@@ -55,12 +55,18 @@ const state = {
 };
 
 /* ---------------------------------------------------------- avatars */
-const TONES = ['green', 'pink', 'blue', 'orange'];
+/* Every person has one colour, used for their avatar everywhere and in the جق‌شمار calendar.
+   Assigned in member order (by id) from 8 distinct colours, so in a crew of up to 8 nobody shares. */
+const PERSON_COLORS = ['#a66bd3', '#1cb0f6', '#58cc02', '#ff9600', '#ff86d0', '#2ec5b6', '#e6b422', '#ff4b4b'];
+function personColor(id) {
+  const ids = MEMBERS.map(m => Number(m.id)).sort((a, b) => a - b);
+  const k = ids.indexOf(Number(id));
+  return PERSON_COLORS[(k >= 0 ? k : Math.abs(Number(id) || 0)) % PERSON_COLORS.length];
+}
 const initial = name => [...(name || '؟').trim()][0] || '؟';
 function avatarHtml(name, id, size = 44, extra = '') {
-  const tone = TONES[Math.abs(Number(id) || 0) % TONES.length];
-  const style = size ? ` style="--s:${size}px"` : '';
-  return `<span class="avatar t-${tone} ${extra}"${style} aria-hidden="true">${e(initial(name))}</span>`;
+  const style = ` style="--a:${personColor(id)};${size ? `--s:${size}px` : ''}"`;
+  return `<span class="avatar ${extra}"${style} aria-hidden="true">${e(initial(name))}</span>`;
 }
 const memberById = id => MEMBERS.find(m => m.id === Number(id)) || null;
 const nameOf = (id, fallback) => memberById(id)?.name || fallback || 'عضو پیشین';
@@ -385,6 +391,7 @@ function homeView() {
   const todo = [];
   if (featured) todo.push(ballot(featured, true));
   todo.push('<div id="homeLeague" class="home-league"></div>');
+  if (window.cardShowcase) todo.push(window.cardShowcase());
   if (!featured) todo.push(`<div class="todo-row calm"><span class="todo-ico green">${i('check-check')}</span><span class="todo-text"><strong>پرونده‌ای برای رأی نداری</strong><small>${state.cases.length ? `${toFa(state.cases.length)} پرونده‌ی باز دیگر هست` : 'دادگاه امروز آرام است'}</small></span></div>`);
   return `${window.fapHomeBanner?.() || ''}<section class="me-card ${pend.length ? 'is-pending' : ''}">
       <div class="me-top">${avatarHtml(me?.name || tgUser?.first_name, me?.id || ME_ID, 64, 'lg')}<div class="me-hello"><p class="greeting">${me ? `سلام ${e(me.name)}` : tgUser ? `سلام ${e(tgUser.first_name)}` : 'سلام!'}</p><h1>${title}</h1></div></div>
@@ -524,6 +531,7 @@ function settingsList() {
     <button class="settings-row" data-go="rankings">${i('trophy')}<span>رتبه‌بندی</span>${i('chevron-left')}</button>
     <button class="settings-row" data-go="news">${i('newspaper')}<span>خبرها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="history">${i('clock-3')}<span>تاریخچه‌ی پرونده‌ها</span>${i('chevron-left')}</button>
+    <button class="settings-row" data-go="cards"><span class="row-emoji">🃏</span><span>کلکسیون کارت‌ها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="rules">${i('shield-check')}<span>قانون دادگاه و امتیازها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="theme">${i(theme() === 'dark' ? 'sun' : 'moon')}<span>${theme() === 'dark' ? 'حالت روشن' : 'حالت تیره'}</span>${i('chevron-left')}</button>
     ${pushRow()}
