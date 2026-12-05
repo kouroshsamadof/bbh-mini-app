@@ -63,7 +63,7 @@ function jarSvg(fill, opts = {}) {
       <clipPath id="${id}"><path d="${body}"/></clipPath>
       <linearGradient id="${id}g" x1="0" x2="1"><stop offset="0" stop-color="${tone[0]}"/><stop offset=".55" stop-color="${tone[1]}"/><stop offset="1" stop-color="${tone[2]}"/></linearGradient>
     </defs>
-    ${f >= 0.9 ? `<ellipse class="jar-puddle" cx="${f >= 1 ? 64 : 70}" cy="166" rx="${f >= 1 ? 50 : 30}" ry="${f >= 1 ? 8 : 5}" fill="url(#${id}g)"/>` : ''}
+    ${f >= 0.9 && big ? `<ellipse class="jar-puddle" cx="${f >= 1 ? 64 : 70}" cy="166" rx="${f >= 1 ? 50 : 30}" ry="${f >= 1 ? 8 : 5}" fill="url(#${id}g)"/>` : ''}
     <g clip-path="url(#${id})">
       <rect x="10" y="36" width="100" height="130" class="jar-glass-in"/>
       ${tides}
@@ -105,7 +105,7 @@ function jarCard(d) {
       <strong>${toFa(me.jarFill)} از ${toFa(size)}</strong>
       <span>${me.jarFill === size - 1 ? 'فقط یکی دیگه تا سر رفتن! 🤢' : me.jarFill === 0 ? 'شیشه‌ی تازه 🫙' : `${toFa(size - me.jarFill)} بار دیگه تا پر شدن`}</span>
     </div>
-    <div class="fp-shelf-wrap"><div class="fp-shelf-head"><b>قفسه‌ی شیشه‌های پر</b><span>${toFa(me.jars)}</span></div>${shelf}</div>
+    <div class="fp-shelf-wrap"><div class="fp-shelf-head"><b>قفسه‌ی شیشه‌های پر</b>${me.jars ? `<span class="chip">${toFa(me.jars)} شیشه</span>` : ''}</div>${shelf}</div>
   </section>`;
 }
 

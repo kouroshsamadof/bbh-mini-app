@@ -59,7 +59,7 @@
 .fp-mini .jar{width:100%;height:auto}
 @keyframes mini-in{from{transform:translateY(-30px) scale(.6);opacity:0}}
 .fp-shelf.settled .fp-mini{animation:none}
-.fp-more{margin-inline-start:auto;font-size:1.25rem;font-weight:900;align-self:center}
+
 .fp-shelf-empty{color:var(--muted);font-weight:800;font-size:.85rem}
 
 /* stopwatch */
@@ -279,3 +279,17 @@
 .fp-shelf{overflow:hidden}
 .fp-mini{flex:0 1 34px;min-width:0}
 .fp-more{flex:none}
+
+/* the shelf: jars standing on a wooden board */
+#fapBox .fp-shelf-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
+#fapBox .fp-shelf-head .chip{font-size:.7rem}
+.fp-shelf{position:relative;display:flex;align-items:flex-end;justify-content:center;gap:8px;min-height:0;padding:6px 14px 14px;border:0;border-radius:0;box-shadow:none;overflow:visible}
+.fp-shelf::after{content:"";position:absolute;inset:auto 0 0;height:14px;border-radius:5px;
+  background:linear-gradient(180deg,#b08a6e 0 5px,#8a6448 5px 100%);
+  box-shadow:inset 0 1px 0 rgb(255 255 255 / .25),0 8px 14px -6px rgb(0 0 0 / .55)}
+.fp-shelf::before{content:"";position:absolute;inset:auto 18px -10px;height:10px;
+  background:linear-gradient(90deg,#6b4a34 0 10px,transparent 10px calc(100% - 10px),#6b4a34 calc(100% - 10px));border-radius:0 0 3px 3px}
+.fp-mini{position:relative;z-index:1;flex:0 1 30px;min-width:0;margin-bottom:9px}
+.fp-mini .jar{width:100%;height:auto;margin-bottom:-6px;filter:drop-shadow(0 3px 2px rgb(0 0 0 / .35))}
+.fp-more{position:relative;z-index:1;flex:none;display:grid;place-items:center;height:30px;min-width:34px;padding:0 6px;margin-bottom:12px;border-radius:9px;background:var(--card-2);border:1px solid var(--line);font-size:.75rem;font-weight:900;color:var(--muted)}
+.fp-shelf-empty{margin:4px 0 0;text-align:center}
