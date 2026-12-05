@@ -805,6 +805,52 @@ def _active_view(conn, s, user_id, now):
     }
 
 
+FEED_DAYS = 4
+
+
+def feed(conn, before=None, days=FEED_DAYS, now=None):
+    """What everyone ticked in the current (or last) season, newest day first, a few days per page.
+
+    {"seasonId", "days": [{"day", "entries": [{"userId", "name", "items": [{checkinId, habit,
+    hasPhoto, status, time}]}]}], "more": bool}. `before` (YYYY-MM-DD) pages to older days."""
+    now = now or utc_now()
+    s = conn.execute(
+        "SELECT * FROM league_seasons WHERE phase IN ('active','finished') ORDER BY starts_on DESC LIMIT 1"
+    ).fetchone()
+    if not s:
+        return {"seasonId": None, "days": [], "more": False}
+    first = date.fromisoformat(s["starts_on"])
+    last = min(local_today(now), date.fromisoformat(s["ends_on"]))
+    if before:
+        try:
+            last = min(last, date.fromisoformat(before) - timedelta(days=1))
+        except ValueError:
+            pass
+    start = max(first, last - timedelta(days=days - 1))
+    if last < first:
+        return {"seasonId": s["id"], "days": [], "more": False}
+    names = _names(conn)
+    rows = conn.execute(
+        "SELECT id, user_id, day, habit_key, photo_path, status, created_at FROM league_checkins "
+        "WHERE season_id = ? AND day BETWEEN ? AND ? AND status IN ('active','capped') ORDER BY created_at",
+        (s["id"], start.isoformat(), last.isoformat()),
+    ).fetchall()
+    by_day = {}
+    for r in rows:
+        people = by_day.setdefault(r["day"], {})
+        person = people.setdefault(r["user_id"], {"userId": r["user_id"], "name": names.get(r["user_id"], "عضو پیشین"), "items": []})
+        person["items"].append({"checkinId": r["id"], "habit": r["habit_key"], "hasPhoto": bool(r["photo_path"]),
+                                "status": r["status"], "time": r["created_at"]})
+    out, d = [], last
+    while d >= start:
+        people = list(by_day.get(d.isoformat(), {}).values())
+        # most active first, then whoever started earliest
+        people.sort(key=lambda p: (-len([i for i in p["items"] if i["status"] == "active"]), p["items"][0]["time"]))
+        out.append({"day": d.isoformat(), "entries": people})
+        d -= timedelta(days=1)
+    return {"seasonId": s["id"], "days": out, "more": start > first}
+
+
 def state(conn, user_id, now=None):
     now = now or utc_now()
     names = _names(conn)
@@ -835,8 +881,17 @@ def state(conn, user_id, now=None):
             ((local_today(now) - timedelta(days=7)).isoformat(),),
         ).fetchone()
         recent = _active_view(conn, last, user_id, now) if last else None
+    # when the next sign-up opens (the last SIGNUP_DAYS days of a month), for the empty state
+    today = local_today(now)
+    _, _, _, this_last = period_of(today)
+    opens = this_last - timedelta(days=SIGNUP_DAYS - 1)
+    if opens <= today:
+        _, _, _, this_last = period_of(this_last + timedelta(days=1))
+        opens = this_last - timedelta(days=SIGNUP_DAYS - 1)
+    next_signup = {"opensOn": opens.isoformat(), "daysLeft": (opens - today).days,
+                   "label": period_of(this_last + timedelta(days=1))[1]}
     return {
-        "today": local_today(now).isoformat(), "timezone": str(TZ),
+        "today": today.isoformat(), "timezone": str(TZ), "nextSignup": next_signup,
         "season": _active_view(conn, current, user_id, now) if current else None,
         "recent": recent,
         "signup": sign, "habitPool": _habit_meta(conn), "hall": hall,

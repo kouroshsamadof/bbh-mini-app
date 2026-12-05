@@ -227,6 +227,32 @@ class LeagueService(unittest.TestCase):
         self.assertFalse(outsider["season"]["joined"])
         self.assertIsNone(outsider["season"]["me"])
 
+class LeagueFeedAndSignupDate(unittest.TestCase):
+    setUp, tearDown, day = LeagueService.setUp, LeagueService.tearDown, LeagueService.day
+    open_signup, start_season = LeagueService.open_signup, LeagueService.start_season
+
+    def test_feed_groups_checkins_by_day_newest_first_and_pages(self):
+        s, _ = self.start_season()
+        for n in (1, 2, 3, 6):
+            L.check_in(self.conn, 1, "water", at(self.day(n)))
+        L.check_in(self.conn, 2, "read", at(self.day(6), 9))
+        L.check_in(self.conn, 2, "water", at(self.day(6), 10))
+        f = L.feed(self.conn, now=at(self.day(6), 20))
+        self.assertEqual([d["day"] for d in f["days"]], [self.day(n).isoformat() for n in (6, 5, 4, 3)])
+        today = f["days"][0]["entries"]
+        self.assertEqual([e["userId"] for e in today], [2, 1])           # most ticks first
+        self.assertEqual(f["days"][1]["entries"], [])                    # quiet day still listed
+        self.assertTrue(f["more"])
+        older = L.feed(self.conn, before=f["days"][-1]["day"], now=at(self.day(6), 20))
+        self.assertEqual([d["day"] for d in older["days"]], [self.day(2).isoformat(), self.day(1).isoformat()])
+        self.assertFalse(older["more"])
+
+    def test_next_signup_date_is_the_first_signup_day(self):
+        st = L.state(self.conn, 1, now=at(self.start + timedelta(days=3)))
+        _, _, _, last = L.period_of(self.start)
+        self.assertEqual(st["nextSignup"]["opensOn"], (last - timedelta(days=L.SIGNUP_DAYS - 1)).isoformat())
+        self.assertGreater(st["nextSignup"]["daysLeft"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

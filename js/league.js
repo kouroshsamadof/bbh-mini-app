@@ -12,6 +12,8 @@ const league = {
   busy: false,
   openMember: null,    // user id whose check-ins are expanded in the table
   photoUrls: {},       // checkinId -> blob URL
+  feed: null,          // { days: [...], more } from /api/league/feed, newest day first
+  feedLoading: false,
   pendingPhoto: null,  // checkinId waiting for a picked file
   timer: null,
 };
@@ -163,14 +165,15 @@ function renderLeague() {
   if (d.signup) parts.push(signupCard(d));
   if (s && s.phase === 'active') {
     if (s.joined) parts.push(todayCard(s), duelCard(s));
-    else parts.push(`<div class="card"><div class="empty-state">این ماه عضو لیگ نیستی <br/>ثبت‌نام ۳ روز آخر هر ماه برای ماه بعد باز می‌شود.</div></div>`);
+    else parts.push(`<div class="card"><div class="empty-state">این ماه عضو لیگ نیستی.<br/>${nextSignupLine(d)}</div></div>`);
     parts.push(capsCard(s));
     parts.push(tableCard(s));
+    parts.push(feedCard(s));
   } else if (s && s.phase === 'finished') {
-    parts.push(resultCard(s, false), tableCard(s));
+    parts.push(resultCard(s, false), tableCard(s), feedCard(s));
   }
   if (!s && !d.signup) {
-    parts.push(`<div class="card"><div class="empty-state">هنوز فصلی شروع نشده.<br/>ثبت‌نام لیگ ۳ روز آخر هر ماه باز می‌شود؛ حداقل ${toFa(d.rules.minPlayers)} نفر لازم است.</div></div>`);
+    parts.push(nextSignupCard(d));
   }
   parts.push(hallCard(d));
   box.innerHTML = parts.join('');
@@ -178,6 +181,22 @@ function renderLeague() {
   startLeagueTimer();
 }
 
+/* When sign-up for the next season opens: a real date and a countdown instead of "the last 3 days". */
+function nextSignupLine(d) {
+  const n = d.nextSignup;
+  if (!n) return 'ثبت‌نام ۳ روز آخر هر ماه برای ماه بعد باز می‌شود.';
+  const when = n.daysLeft <= 0 ? 'امروز' : n.daysLeft === 1 ? 'فردا' : `${toFa(n.daysLeft)} روز دیگر`;
+  return `ثبت‌نام لیگ ${lgEsc(n.label)} از <b>${fmtDate(n.opensOn + 'T12:00:00')}</b> باز می‌شود (${when}).`;
+}
+function nextSignupCard(d) {
+  const n = d.nextSignup;
+  if (!n) return `<div class="card"><div class="empty-state">هنوز فصلی شروع نشده.<br/>ثبت‌نام لیگ ۳ روز آخر هر ماه باز می‌شود.</div></div>`;
+  const days = Math.max(0, n.daysLeft);
+  return `<div class="card lg-next">
+    <div class="lg-next-count"><b>${days ? toFa(days) : '🔥'}</b><small>${days ? 'روز تا ثبت‌نام' : 'امروز باز می‌شود'}</small></div>
+    <div class="lg-next-text"><strong>لیگ ${lgEsc(n.label)}</strong><span>${nextSignupLine(d)}</span><small>حداقل ${toFa(d.rules.minPlayers)} نفر لازم است. ثبت‌نام ۳ روز طول می‌کشد.</small></div>
+  </div>`;
+}
 function signupCard(d) {
   const sg = d.signup;
   const mine = new Set(sg.myVotes || []);
@@ -221,7 +240,7 @@ function todayCard(s) {
   const tiles = s.habits.map(h => {
     const t = done.get(h.key);
     const photo = t ? (t.hasPhoto
-      ? `<button class="lg-photo has" data-lg="photo" data-checkin="${t.checkinId}"><img data-photo="${t.checkinId}" alt="" />عکس</button>`
+      ? `<button class="lg-photo has" data-lg="view-one" data-checkin="${t.checkinId}" data-owner="${ME_ID}" data-habit="${h.key}"><img data-photo="${t.checkinId}" alt="" draggable="false" />عکس</button>`
       : `<button class="lg-photo" data-lg="photo" data-checkin="${t.checkinId}">${i('camera')}عکس</button>`) : '';
     return `<div class="lg-habit ${t ? 'done' : ''}">
       <button class="lg-habit-hit" data-lg="${t ? 'uncheck' : 'check'}" data-habit="${h.key}" aria-pressed="${!!t}">
@@ -270,7 +289,7 @@ function capsCard(s) {
       </div>` : `<p class="hint">${own ? 'دربارهٔ توست؛ رأی نمی‌دهی. ' : ''}${toFa(c.real)} واقعی، ${toFa(c.cap)} کپ</p>`;
     return `<div class="lg-cap">
       <div class="lg-cap-head">${avatarHtml(c.ownerName || '؟', c.ownerId, 38)}<div><b>${lgEsc(c.ownerName || '')}</b><small>${lgEsc(c.raisedByName || '')} می‌گوید «${lgEmoji(c.habit)} ${lgEsc(habitName(s, c.habit))}» کپه</small></div></div>
-      ${c.hasPhoto ? `<img class="lg-cap-photo" data-photo="${c.checkinId}" alt="عکس اثبات" />` : `<p class="hint">${i('camera')}بدون عکس</p>`}
+      ${c.hasPhoto ? `<button class="lg-cap-photo-btn" data-lg="view-one" data-checkin="${c.checkinId}" data-owner="${c.ownerId}" data-habit="${lgEsc(c.habit || '')}" aria-label="دیدن عکس اثبات"><img class="lg-cap-photo" data-photo="${c.checkinId}" alt="عکس اثبات" draggable="false" /></button>` : `<p class="hint">${i('camera')}بدون عکس</p>`}
       ${votes}
       <div class="lg-cap-foot">مساوی = تیک می‌ماند، <span data-closes="${lgEsc(c.closesAt)}">—</span></div>
     </div>`;
@@ -302,6 +321,74 @@ function tableCard(s) {
   return `<div class="card lg-table"><div class="card-head"><h2>${i('trophy')}جدول لیگ</h2><span class="chip">${toFa(n)} بازیکن</span></div>${rows || '<div class="empty-state">هنوز بازیکنی نیست.</div>'}</div>`;
 }
 
+/* ---------------------------------------------------------- دفترچه‌ی لیگ (activity log) */
+/* Everyone's ticks, day by day: who did what, with the proof photos as a strip. Tap a photo for
+   the full-screen viewer, which swipes through that day's photos. */
+const feedDayLabel = day => {
+  const today = league.data && league.data.today;
+  if (day === today) return 'امروز';
+  const y = new Date(today + 'T12:00:00'); y.setDate(y.getDate() - 1);
+  if (day === y.toISOString().slice(0, 10)) return 'دیروز';
+  return new Date(day + 'T12:00:00').toLocaleDateString('fa-IR', { weekday: 'long', day: 'numeric', month: 'long' });
+};
+const feedTime = iso => { try { return new Date(iso).toLocaleTimeString('fa-IR', { hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } };
+
+function feedCard(s) {
+  const f = league.feed;
+  if (!f) return `<div class="card lg-feed"><div class="card-head"><h2>${i('book-open')}دفترچه‌ی لیگ</h2></div><div class="empty-state">⏳ در حال بارگذاری…</div></div>`;
+  const total = s.habits.length;
+  const days = f.days.map(d => {
+    const photos = d.entries.flatMap(e => e.items.filter(t => t.hasPhoto && t.status === 'active'));
+    const rows = d.entries.map(e => {
+      const active = e.items.filter(t => t.status === 'active');
+      const shots = active.filter(t => t.hasPhoto);
+      return `<div class="lf-row">
+        ${avatarHtml(e.name, e.userId, 38)}
+        <div class="lf-body">
+          <div class="lf-who"><b>${lgEsc(e.name)}</b><span class="lf-score ${active.length === total ? 'full' : ''}">${toFa(active.length)}/${toFa(total)}</span>${active.length === total ? '<span class="lf-perfect">روز کامل 🔥</span>' : ''}</div>
+          <div class="lf-habits">${e.items.map(t => `<span class="lf-chip ${t.status}" title="${lgEsc(habitName(s, t.habit))}">${lgEmoji(t.habit)}<small>${lgEsc(habitName(s, t.habit))}</small>${t.status === 'capped' ? '<em>کپ</em>' : ''}</span>`).join('')}</div>
+          ${shots.length ? `<div class="lf-shots">${shots.map(t => `<button class="lf-shot" data-lg="view" data-day="${d.day}" data-checkin="${t.checkinId}" aria-label="عکس ${lgEsc(habitName(s, t.habit))}"><img data-photo="${t.checkinId}" alt="" draggable="false" /><span>${lgEmoji(t.habit)}</span></button>`).join('')}</div>` : ''}
+        </div>
+        <time>${feedTime(e.items[e.items.length - 1].time)}</time>
+      </div>`;
+    }).join('');
+    return `<section class="lf-day">
+      <div class="lf-day-head"><b>${feedDayLabel(d.day)}</b><span>${d.entries.length ? `${toFa(d.entries.length)} نفر${photos.length ? ` · ${toFa(photos.length)} عکس` : ''}` : 'کسی تیک نزده 😴'}</span></div>
+      ${rows}
+    </section>`;
+  }).join('');
+  return `<div class="card lg-feed">
+    <div class="card-head"><h2>${i('book-open')}دفترچه‌ی لیگ</h2><span class="chip">کی چی کار کرد</span></div>
+    ${days || '<div class="empty-state">هنوز کسی تیک نزده.</div>'}
+    ${f.more ? `<button class="btn soft lg-wide" data-lg="feed-more" ${league.feedLoading ? 'disabled' : ''}>${league.feedLoading ? 'در حال بارگذاری…' : 'روزهای قبل'}</button>` : ''}
+  </div>`;
+}
+
+async function loadFeed(older) {
+  if (league.feedLoading) return;
+  const before = older && league.feed && league.feed.days.length ? league.feed.days[league.feed.days.length - 1].day : '';
+  league.feedLoading = true;
+  const { status, body } = await leagueRequest('/api/league/feed' + (before ? '?before=' + before : ''));
+  league.feedLoading = false;
+  if (status === 200 && body) league.feed = older && league.feed ? { ...body, days: [...league.feed.days, ...body.days] } : body;
+  if (state.screen === 'league') renderLeague();
+}
+
+/* The viewer's list: every photo of that day in feed order, or just the one tapped elsewhere. */
+function viewerItems(s, day) {
+  const d = league.feed && league.feed.days.find(x => x.day === day);
+  if (!d) return [];
+  return d.entries.flatMap(e => e.items.filter(t => t.hasPhoto && t.status === 'active').map(t => viewerItem(s, t.checkinId, e.userId, e.name, t.habit, `${feedDayLabel(day)}، ${feedTime(t.time)}`)));
+}
+function viewerItem(s, checkinId, ownerId, name, habit, when) {
+  const capped = new Set(((s && s.caps) || []).map(c => c.checkinId));
+  const today = league.data && league.data.today;
+  const actions = [];
+  if (ownerId === ME_ID) actions.push({ label: 'عکس جدید', lg: 'retake', cls: 'soft' });
+  else if (s && s.joined && s.phase === 'active' && when.startsWith('امروز') && !capped.has(checkinId)) actions.push({ label: 'کپه!', lg: 'cap', cls: 'lg-danger' });
+  return { checkinId, title: `${name} — ${habitName(s, habit)}`, sub: when || today || '' , actions };
+}
+
 function memberToday(s, userId) {
   const list = (s.todayCheckins || {})[userId] || [];
   const done = new Map(list.map(t => [t.habit, t]));
@@ -311,7 +398,7 @@ function memberToday(s, userId) {
     const t = done.get(h.key);
     return `<div class="lg-mt ${t ? 'on' : ''}">
       ${lgEmoji(h.key)}<span class="lg-mt-name">${lgEsc(h.name)}</span>
-      ${t && t.hasPhoto ? `<img class="lg-thumb" data-photo="${t.checkinId}" alt="" />` : ''}
+      ${t && t.hasPhoto ? `<button class="lg-thumb-btn" data-lg="view-one" data-checkin="${t.checkinId}" data-owner="${userId}" data-habit="${h.key}" aria-label="دیدن عکس"><img class="lg-thumb" data-photo="${t.checkinId}" alt="" draggable="false" /></button>` : ''}
       ${t ? (canCap ? (capped.has(t.checkinId) ? '<span class="chip">در حال رأی</span>' : `<button class="btn lg-danger small" data-lg="cap" data-checkin="${t.checkinId}">کپه!</button>`) : `<span class="lg-ok">${i('check')}</span>`) : '<span class="hint">هنوز نه</span>'}
     </div>`;
   }).join('')}</div>`;
@@ -515,6 +602,7 @@ async function onLeagueShow() {
   if (!leagueIntroSeen()) setTimeout(openLeagueIntro, 250);
   await loadLeague();
   renderLeague();
+  if (league.data && league.data.season) loadFeed(false);
 }
 window.onLeagueShow = onLeagueShow;
 
@@ -551,7 +639,16 @@ document.addEventListener('click', async e => {
     }
   }
   if (a === 'uncheck') await leagueAction('/api/league/uncheck', { habit: el.dataset.habit }, 'تیک برداشته شد.');
-  if (a === 'photo') pickPhoto(Number(el.dataset.checkin));
+  if (a === 'photo' || a === 'retake') pickPhoto(Number(el.dataset.checkin));
+  if (a === 'view') {
+    const list = viewerItems(s, el.dataset.day);
+    openPhotoViewer(list, Math.max(0, list.findIndex(x => x.checkinId === Number(el.dataset.checkin))));
+  }
+  if (a === 'view-one') {
+    const owner = Number(el.dataset.owner);
+    openPhotoViewer([viewerItem(s, Number(el.dataset.checkin), owner, owner === ME_ID ? 'تو' : lgName(owner), el.dataset.habit, 'امروز')]);
+  }
+  if (a === 'feed-more') loadFeed(true);
   if (a === 'freeze') await leagueAction('/api/league/freeze', {}, 'امروز فریز شد؛ استریک‌هایت سالم می‌ماند.');
   if (a === 'member' && s && s.phase === 'active') { league.openMember = league.openMember === Number(el.dataset.id) ? null : Number(el.dataset.id); renderLeague(); }
   if (a === 'cap') await leagueAction('/api/league/cap', { checkin_id: Number(el.dataset.checkin) }, 'کپ ثبت شد؛ بچه‌ها ۵ دقیقه وقت دارند رأی بدهند.');

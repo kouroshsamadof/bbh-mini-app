@@ -583,6 +583,16 @@ class Handler(BaseHTTPRequestHandler):
                 state = league.state(conn, user["id"])
             self._send_json(200, state)
             return
+        if path == "/api/league/feed":
+            user = _request_user(self.headers)
+            if not user:
+                self._send_json(401, {"error": "not authorized"})
+                return
+            qs = dict(parse_qsl(parsed_path[1] if len(parsed_path) > 1 else ""))
+            with _lock:
+                body = league.feed(_league_conn(), before=qs.get("before") or None)
+            self._send_json(200, body)
+            return
         if path == "/api/plus-feed":
             user = _request_user(self.headers)
             if not user:
