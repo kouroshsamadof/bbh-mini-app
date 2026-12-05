@@ -218,3 +218,11 @@ body.tc-holding #cardsBox *{animation-play-state:paused !important}
 /* rarity filter: the shared switcher, gold on this page */
 #cardsBox .seg{--seg:#8e44ad;--seg-d:#6c3483}
 #cardsBox .seg .seg-btn{font-size:.72rem;padding:0 2px}
+
+/* iOS Safari ignores backface-visibility once a face holds blend/blur layers, so both sides
+   showed at once. Hide the face that's turned away explicitly, switching halfway through the flip. */
+.tc.locked .tc-inner,.tc.locked:not(.big) .tc-inner{transform:rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg))}
+.tc-front,.tc-back{transition:visibility 0s linear .2s}
+.tc:not(.flipped) .tc-back{visibility:hidden}
+.tc.flipped .tc-front{visibility:hidden}
+.tc.locked .tc-mystery{visibility:visible}

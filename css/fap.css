@@ -293,3 +293,9 @@
 .fp-mini .jar{width:100%;height:auto;margin-bottom:-6px;filter:drop-shadow(0 3px 2px rgb(0 0 0 / .35))}
 .fp-more{position:relative;z-index:1;flex:none;display:grid;place-items:center;height:30px;min-width:34px;padding:0 6px;margin-bottom:12px;border-radius:9px;background:var(--card-2);border:1px solid var(--line);font-size:.75rem;font-weight:900;color:var(--muted)}
 .fp-shelf-empty{margin:4px 0 0;text-align:center}
+
+/* CUMtributions reads like GitHub: oldest week on the left, today on the right, weekdays down the left */
+.hm{direction:ltr}
+.hm-months{padding-inline-start:18px}
+.hm-legend{justify-content:flex-end;direction:ltr}
+.hm-legend small{direction:rtl}

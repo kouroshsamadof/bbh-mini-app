@@ -144,8 +144,8 @@ function statsCard(me) {
 }
 
 /* ---------------------------------------------------------- crew calendar */
-/* A plain contribution calendar: one rounded square per day, five shades of purple. Weeks run
-   right to left (newest on the left), Saturday on top. Shades come from quartiles of the active
+/* A plain contribution calendar: one rounded square per day. Weeks run left to right like
+   GitHub (today on the right, even though the app is right-to-left), Saturday on top. Shades come from quartiles of the active
    days, so a quiet person and a busy one both get the full range. Tap a day to see who. */
 const FP_WEEKDAYS = ['ش', '', 'د', '', 'چ', '', 'ج'];
 const fpMonth = day => new Date(day + 'T12:00:00').toLocaleDateString('fa-IR', { month: 'long' });
