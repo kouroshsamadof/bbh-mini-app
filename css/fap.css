@@ -227,3 +227,14 @@
 .fap-post{cursor:pointer}
 .fap-post .news-body{border-color:color-mix(in srgb,#8e44ad 35%,var(--line))}
 .fap-tag{display:inline-block;margin-inline-end:6px;padding:1px 8px;border-radius:999px;background:color-mix(in srgb,#8e44ad 18%,transparent);color:#a66bd3;font-size:.7rem;font-weight:900;vertical-align:2px}
+
+/* "الان مشغول" as one slim strip */
+.fp-live-strip{display:flex;align-items:center;gap:8px;margin:0 0 14px;padding:6px 8px 6px 6px;border-radius:999px;border:2px solid color-mix(in srgb,#e74c3c 45%,var(--line));background:color-mix(in srgb,#e74c3c 8%,var(--card));overflow-x:auto;scrollbar-width:none}
+.fp-live-strip::-webkit-scrollbar{display:none}
+.fp-live-strip>.fp-rec-dot{margin-inline:6px 2px}
+.fp-live-pill{flex:none;display:inline-flex;align-items:center;gap:6px;padding:3px 4px 3px 3px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-size:.8rem}
+.fp-live-pill b{font-weight:900}
+.fp-live-pill .fp-live-clock{font-size:.75rem}
+.fp-cheer-mini{display:inline-flex;align-items:center;gap:2px;height:26px;padding:0 8px;border-radius:999px;border:0;background:color-mix(in srgb,#f39c12 22%,transparent);font-size:.85rem}
+.fp-cheer-mini small{font-size:.65rem;font-weight:900;color:#d35400}
+.fp-cheer-mini:active{transform:scale(.92)}

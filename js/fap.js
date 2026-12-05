@@ -259,13 +259,11 @@ function perksCard(me) {
 function liveCard(d) {
   const others = (d.live || []).filter(l => l.userId !== ME_ID);
   if (!others.length) return '';
-  return `<section class="card fp-live-card">
-    <div class="card-head"><h2><span class="fp-rec-dot"></span>الان مشغول</h2><span class="chip">${toFa(others.length)} نفر</span></div>
-    ${others.map(l => `<div class="fp-live-row">
-      <span class="fp-live-av">${avatarHtml(l.name, l.userId, 46)}</span>
-      <span class="fp-live-body"><b>${e(l.name)}</b><small><span class="fp-live-clock" data-since="${e(l.startedAt)}">${fpDur((Date.now() - Date.parse(l.startedAt)) / 1000)}</span>${l.cheers ? ` — ${toFa(l.cheers)} 👏` : ''}</small></span>
-      <button class="btn fp-cheer" data-fp="cheer" data-id="${l.userId}">👏 تشویق</button>
-    </div>`).join('')}
+  // one slim strip: who's going, their timer, and a cheer button
+  return `<section class="fp-live-strip" aria-label="الان مشغول"><span class="fp-rec-dot"></span>
+    ${others.map(l => `<span class="fp-live-pill">${avatarHtml(l.name, l.userId, 24)}<b>${e(l.name)}</b>
+      <span class="fp-live-clock" data-since="${e(l.startedAt)}">${fpDur((Date.now() - Date.parse(l.startedAt)) / 1000)}</span>
+      <button class="fp-cheer-mini" data-fp="cheer" data-id="${l.userId}" aria-label="تشویق ${e(l.name)}">👏${l.cheers ? `<small>${toFa(l.cheers)}</small>` : ''}</button></span>`).join('')}
   </section>`;
 }
 
