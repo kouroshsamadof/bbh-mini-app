@@ -301,7 +301,7 @@ function renderFap() {
     ${jarCard(d)}
     ${eventsCard(d)}
     ${statsCard(d.me)}
-    ${perksCard(d.me)}
+    ${window.cardsPreview ? cardsPreview(d) : perksCard(d.me)}
     ${boardCard(d)}
     ${stainMap(d)}`;
   fap.shelfShown = true;   // the jars drop onto the shelf once, not on every refresh
@@ -335,10 +335,10 @@ function celebrate(res, before) {
     requestAnimationFrame(() => requestAnimationFrame(() => { liquid.style.transition = ''; liquid.style.transform = target; }));
   }
   emojiPop(document.querySelector('.fp-jar-wrap'), '💦', 12);
-  (res.newPerks || []).forEach((p, k) => setTimeout(() => {
-    showToast(`نشان جدید: ${p.emoji} «${p.name}»`);
-    emojiRain([p.emoji], { count: 22 });
-  }, 1400 + k * 1600));
+  // new cards: flipped open one by one, after the jar has had its moment
+  if ((res.newPerks || []).length) setTimeout(() => window.revealCards
+    ? revealCards(res.newPerks.map(p => p.key))
+    : res.newPerks.forEach(p => showToast(`نشان جدید: ${p.emoji} «${p.name}»`)), res.jarFilled ? 2600 : 1300);
   if (res.jarFilled) {
     setTimeout(() => emojiRain(['💦', '🫙', '🥛', '🍆']), 500);
     showToast(`شیشه‌ی شماره‌ی ${toFa(res.jars)} پر شد! 🫙🤢`);

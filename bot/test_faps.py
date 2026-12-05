@@ -101,11 +101,17 @@ class FapLogic(unittest.TestCase):
         self.assertEqual({p["key"] for p in r["newPerks"]}, {"marathon", "breakfast", "double"})
         self.assertEqual(self.session(1, self.day, seconds=100, hour=12)["newPerks"][0]["key"], "hattrick")
         self.assertEqual(self.session(1, self.day, seconds=100, hour=13)["newPerks"], [])   # nothing new
+        r = self.session(1, self.day, seconds=100, hour=14)
+        self.assertEqual([(p["key"], p["rarity"]) for p in r["newPerks"]], [("pentakill", "legendary")])
         for n in range(1, 7):
             self.session(1, self.day + timedelta(days=n))
         o = faps.overview(self.conn, 1, NAMES, at(self.day + timedelta(days=6), 23))
         got = {p["key"] for p in o["me"]["perkList"] if p["got"]}
         self.assertTrue({"iron", "jar1"} <= got)
+        card = next(p for p in o["me"]["perkList"] if p["key"] == "pentakill")
+        self.assertEqual((card["rarity"], card["owners"], card["number"]), ("legendary", ["آرین"], 13))
+        self.assertEqual(len(o["me"]["perkList"]), 15)
+        self.assertGreater(o["me"]["cardScore"], 12)
         self.assertNotIn("monk", got)
         o = faps.overview(self.conn, 1, NAMES, at(self.day + timedelta(days=14), 12))
         self.assertIn("🧘", o["me"]["perks"])                     # a week dry

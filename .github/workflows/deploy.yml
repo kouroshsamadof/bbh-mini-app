@@ -30,6 +30,7 @@ jobs:
           node --check js/viewer.js
           node --check js/fap.js
           node --check js/league.js
+          node --check js/cards.js
           python3 -m json.tool js/snapshot.json > /dev/null
           python3 -m unittest discover -s deploy -p 'test_*.py'
       - name: Check the bot with isolated test data

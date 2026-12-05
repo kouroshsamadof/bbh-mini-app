@@ -179,7 +179,7 @@ async function refresh() {
   render();
   if (window.loadLeague) { await window.loadLeague(); if (state.screen === 'league') { window.renderLeague?.(); window.loadLeagueFeed?.(); } else window.renderHomeLeague?.(); }
   // the fap tab's live state also drives the red dot on its tab and the banner on home
-  if (window.loadFap) { const changed = await window.loadFap(); if (changed && state.screen === 'fap') window.renderFap?.(); else if (changed && state.screen === 'home') render(); }
+  if (window.loadFap) { const changed = await window.loadFap(); if (changed && state.screen === 'fap') window.renderFap?.(); else if (changed && state.screen === 'cards') window.renderCards?.(); else if (changed && state.screen === 'home') render(); }
 }
 
 function renderStatus() {
@@ -195,9 +195,9 @@ function renderStatus() {
 }
 
 /* ---------------------------------------------------------- navigation */
-const TITLES = { home: 'خانه', cases: 'پرونده‌ها', league: 'لیگ', fap: 'جق‌شمار', me: 'من', rankings: 'رتبه‌بندی', news: 'خبرها' };
+const TITLES = { home: 'خانه', cases: 'پرونده‌ها', league: 'لیگ', fap: 'جق‌شمار', me: 'من', rankings: 'رتبه‌بندی', news: 'خبرها', cards: 'کلکسیون کارت‌ها' };
 const TABS = ['home', 'cases', 'league', 'fap', 'me'];
-const PARENT = { rankings: 'home', news: 'home' };   // pushed pages, opened from home
+const PARENT = { rankings: 'home', news: 'home', cards: 'fap' };   // pushed pages, opened from home
 const scrollMemory = {};
 let pendingScreen = null, sheetPopping = false;   // sheetPopping: a back() for the sheet is already on its way
 function popSheetEntry() { if (!sheetPopping) { sheetPopping = true; history.back(); } }
@@ -214,10 +214,16 @@ function showScreen(name, opts = {}) {
   }
   if (!opts.fromHistory) {
     if (history.state?.sheet) { pendingScreen = next; popSheetEntry(); return; }   // popstate closes the sheet, then comes back here
+    // a page opened from a tab other than home (cards, from جق‌شمار) sits one entry above that tab;
+    // leaving it for anywhere else first steps back onto the tab
+    if (history.state?.child && next !== PARENT[prev]) { pendingScreen = next; history.back(); return; }
+    if (PARENT[next] && PARENT[next] !== 'home' && PARENT[next] === prev) { history.pushState({ screen: next, child: 1 }, ''); }
+    else {
     const atRoot = (history.state?.screen || 'home') === 'home';
     if (next === 'home') { if (!atRoot) { history.back(); return; } }
     else if (atRoot) history.pushState({ screen: next }, '');
     else history.replaceState({ screen: next }, '');
+    }
   }
   scrollMemory[prev] = window.scrollY;
   state.screen = next;
@@ -227,6 +233,7 @@ function showScreen(name, opts = {}) {
   syncBackButton();
   if (state.screen === 'league' && window.onLeagueShow) window.onLeagueShow();
   if (state.screen === 'fap' && window.onFapShow) window.onFapShow();
+  if (state.screen === 'cards' && window.onCardsShow) window.onCardsShow();
 }
 
 function screenDirection(prev, next) {
@@ -267,15 +274,16 @@ addEventListener('popstate', ev => {
 
 function render() {
   renderStatus();
-  const views = { home: homeView, cases: casesView, league: () => '<div id="leagueBox"></div>', fap: () => '<div id="fapBox"></div>', me: meView, rankings: rankingsView, news: newsView };
+  const views = { home: homeView, cases: casesView, league: () => '<div id="leagueBox"></div>', fap: () => '<div id="fapBox"></div>', cards: () => '<div id="cardsBox"></div>', me: meView, rankings: rankingsView, news: newsView };
   $('#content').innerHTML = state.mode === 'loading' ? skeletonView() : views[state.screen]();
-  const navName = { rankings: 'home', news: 'home' }[state.screen] || state.screen;
+  const navName = { rankings: 'home', news: 'home', cards: 'fap' }[state.screen] || state.screen;
   $$('.nav-btn').forEach(b => b.toggleAttribute('aria-current', b.dataset.screen === navName));
   $('#caseBadge').hidden = !pendingCases().length;
   document.title = `${TITLES[state.screen]}، عزیزم`;
   if (state.screen === 'home') window.renderHomeLeague?.();
   if (state.screen === 'league') window.renderLeague?.();
   if (state.screen === 'fap') window.renderFap?.();
+  if (state.screen === 'cards') window.renderCards?.();
   startCountdowns();
   watchNewsRain();
 }

@@ -195,21 +195,26 @@ def delete(conn, user_id, session_id):
         raise FapError("session not found", 404)
 
 
-# Perks: (key, emoji, name, how to get it). Checked against a person's finished sessions.
+# Perks are collectible cards: (key, emoji, name, how to get it, rarity, flavour text).
+# Rarity: common < rare < epic < legendary; the app styles each tier (matte, shine, holo, gold foil).
 PERKS = [
-    ("first", "💧", "اولین قطره", "اولین بار رو ثبت کن"),
-    ("double", "✌️", "دوبل", "دو بار در یک روز"),
-    ("hattrick", "🎩", "هت‌تریک", "سه بار در یک روز"),
-    ("quick", "⚡", "زودانزال", "یه دفعه‌ی زیر یک دقیقه"),
-    ("marathon", "🏃", "ماراتنی", "یه دفعه‌ی بیست دقیقه یا بیشتر"),
-    ("owl", "🦉", "جغد شب", "بین ۲ تا ۵ صبح"),
-    ("breakfast", "🍳", "صبحانه‌ی قهرمانان", "بین ۶ تا ۹ صبح"),
-    ("iron", "💪", "مچ آهنین", "هفت روز پشت‌سرهم"),
-    ("jar1", "🫙", "شیشه‌ی اول", "اولین شیشه رو پر کن"),
-    ("jar5", "🏺", "کلکسیونر", "پنج شیشه‌ی پر"),
-    ("jar10", "🏭", "کارخونه", "ده شیشه‌ی پر"),
-    ("monk", "🧘", "راهب", "یه هفته هیچی، بعد از اینکه شروع کردی"),
+    ("first", "💧", "اولین قطره", "اولین بار رو ثبت کن", "common", "همه از یه جایی شروع می‌کنن."),
+    ("double", "✌️", "دوبل", "دو بار در یک روز", "common", "یکی کافی نبود."),
+    ("quick", "⚡", "زودانزال", "یه دفعه‌ی زیر یک دقیقه", "common", "سریع‌تر از مایکروویو."),
+    ("hattrick", "🎩", "هت‌تریک", "سه بار در یک روز", "rare", "کلاهت رو بردار جلوش."),
+    ("marathon", "🏃", "ماراتنی", "یه دفعه‌ی بیست دقیقه یا بیشتر", "rare", "صبر، استقامت، دست درد."),
+    ("owl", "🦉", "جغد شب", "بین ۲ تا ۵ صبح", "rare", "همه خوابن، تو نه."),
+    ("breakfast", "🍳", "صبحانه‌ی قهرمانان", "بین ۶ تا ۹ صبح", "rare", "مهم‌ترین وعده‌ی روز."),
+    ("jar1", "🫙", "شیشه‌ی اول", "اولین شیشه رو پر کن", "rare", "به خونواده‌ی شیشه‌دارها خوش اومدی."),
+    ("iron", "💪", "مچ آهنین", "هفت روز پشت‌سرهم", "epic", "مچ دست راستت از چپی کلفت‌تره."),
+    ("monk", "🧘", "راهب", "یه هفته هیچی، بعد از اینکه شروع کردی", "epic", "قدرت اراده… یا افسردگی."),
+    ("jar5", "🏺", "کلکسیونر", "پنج شیشه‌ی پر", "epic", "قفسه داره سنگین می‌شه."),
+    ("century", "💯", "صدتایی", "صد بار در کل", "epic", "یه قرن جق."),
+    ("pentakill", "☠️", "پنتاکیل", "پنج بار در یک روز", "legendary", "آمبولانس خبر کنید."),
+    ("iron30", "🦾", "خستگی‌ناپذیر", "سی روز پشت‌سرهم", "legendary", "دیگه دست نیست، ماشینه."),
+    ("jar10", "🏭", "کارخونه", "ده شیشه‌ی پر", "legendary", "تولید انبوه."),
 ]
+RARITY_SCORE = {"common": 1, "rare": 3, "epic": 6, "legendary": 12}
 
 
 def perks_of(sessions, today):
@@ -235,6 +240,10 @@ def perks_of(sessions, today):
         got.add("double")
     if max(per_day.values()) >= 3:
         got.add("hattrick")
+    if max(per_day.values()) >= 5:
+        got.add("pentakill")
+    if len(sessions) >= 100:
+        got.add("century")
     days = sorted(date.fromisoformat(d) for d in per_day)
     run = best = 1
     for a, b in zip(days, days[1:]):
@@ -242,6 +251,8 @@ def perks_of(sessions, today):
         best = max(best, run)
     if best >= 7:
         got.add("iron")
+    if best >= 30:
+        got.add("iron30")
     gaps = [(b - a).days - 1 for a, b in zip(days, days[1:])] + [(today - days[-1]).days]
     if max(gaps) >= 7:
         got.add("monk")
@@ -265,7 +276,7 @@ def _result(conn, user_id, before, seconds, had=frozenset(), now=None, kind="fin
     new = perks_of(_sessions(conn, user_id), league.local_today(now)) - set(had)
     out = {"seconds": seconds, "count": after, "jars": after // JAR_SIZE, "jarFill": after % JAR_SIZE,
            "jarFilled": after // JAR_SIZE > before // JAR_SIZE,
-           "newPerks": [{"key": k, "emoji": e, "name": n} for k, e, n, _ in PERKS if k in new]}
+           "newPerks": [{"key": k, "emoji": e, "name": n, "rarity": r} for k, e, n, _, r, _ in PERKS if k in new]}
     with conn:
         _event(conn, user_id, kind, now, {"seconds": seconds, "jarFill": out["jarFill"], "jars": out["jars"]})
         if out["jarFilled"]:
@@ -333,14 +344,15 @@ def overview(conn, user_id, names, now=None):
                 "longestSeconds": p["longest"] or None, "fastestSeconds": p["fastest"],
                 "streak": current, "bestStreak": longest_streak, "daysSince": since,
                 "running": uid in running, "today": p["today"],
-                "perks": [e for k, e, _, _ in PERKS if k in earned.get(uid, ())]}
+                "perks": [e for k, e, _, _, _, _ in PERKS if k in earned.get(uid, ())],
+                "cardScore": sum(RARITY_SCORE[r] for k, _, _, _, r, _ in PERKS if k in earned.get(uid, ()))}
 
     board = [card(uid, p) for uid, p in people.items()]
     for uid in running:
         if uid not in people:
             board.append({"userId": uid, "name": names.get(uid, "عضو پیشین"), "count": 0, "month": 0, "jars": 0, "jarFill": 0,
                           "totalSeconds": 0, "avgSeconds": None, "longestSeconds": None, "fastestSeconds": None,
-                          "streak": 0, "bestStreak": 0, "daysSince": None, "running": True, "today": 0, "perks": []})
+                          "streak": 0, "bestStreak": 0, "daysSince": None, "running": True, "today": 0, "perks": [], "cardScore": 0})
     board.sort(key=lambda c: (-c["jars"], -c["jarFill"], -c["totalSeconds"]))
 
     # the crew calendar: per day, how many and who
@@ -364,7 +376,7 @@ def overview(conn, user_id, names, now=None):
     me = next((c for c in board if c["userId"] == user_id), None) or {
         "userId": user_id, "name": names.get(user_id, ""), "count": 0, "month": 0, "jars": 0, "jarFill": 0,
         "totalSeconds": 0, "avgSeconds": None, "longestSeconds": None, "fastestSeconds": None,
-        "streak": 0, "bestStreak": 0, "daysSince": None, "running": False, "today": 0, "perks": []}
+        "streak": 0, "bestStreak": 0, "daysSince": None, "running": False, "today": 0, "perks": [], "cardScore": 0}
     mine_running = _running(conn, user_id)
     live = sorted(({"userId": uid, "name": names.get(uid, "عضو پیشین"), "startedAt": at,
                     "cheers": conn.execute("SELECT COUNT(*) FROM fap_events WHERE kind = 'cheer' AND target_id = ? AND created_at >= ?",
@@ -379,8 +391,10 @@ def overview(conn, user_id, names, now=None):
         "live": live, "events": events, "muted": user_id in muted(conn),
         "today": today.isoformat(), "jarSize": JAR_SIZE, "maxLogDays": MAX_LOG_DAYS,
         "me": {**me, "runningSince": mine_running["started_at"] if mine_running else None,
-               "perkList": [{"key": k, "emoji": e, "name": n, "how": h, "got": k in earned.get(user_id, ())}
-                            for k, e, n, h in PERKS],
+               "perkList": [{"key": k, "emoji": e, "name": n, "how": h, "rarity": r, "flavor": fl, "number": i + 1,
+                             "got": k in earned.get(user_id, ()),
+                             "owners": [names.get(u, "عضو پیشین") for u, got in earned.items() if k in got]}
+                            for i, (k, e, n, h, r, fl) in enumerate(PERKS)],
                "recent": [{"id": r["id"], "seconds": r["seconds"], "day": r["day"], "logged": bool(r["logged"]),
                            "endedAt": r["ended_at"]} for r in mine_rows]},
         "board": board,
