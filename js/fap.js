@@ -276,13 +276,20 @@ const fpAgo = iso => {
 };
 /* The crew's events as small announcements in the news feed. "Started" stays out: the live
    banner already covers who's going right now. */
+const FP_POST = {   // what each event says, as if the person posted it themselves
+  finish: ev => `تموم کردم 💦 ${fpDur(ev.detail.seconds)} طول کشید.`,
+  log: () => 'یه دفعه دستی ثبت کردم ✍️',
+  cancel: () => 'نصفه ول کردم 😶',
+  jar: ev => `شیشه‌ی شماره‌ی ${toFa(ev.detail.jars)} رو پر کردم 🫙🤢`,
+  perk: ev => `کارت «${e(ev.detail.name || '')}» ${ev.detail.emoji || ''} رو گرفتم 🃏`,
+};
 window.fapAnnouncements = () => ((fap.data && fap.data.events) || [])
-  .filter(ev => FP_EVENT[ev.kind] && ev.kind !== 'start')
+  .filter(ev => FP_POST[ev.kind])
   .slice(0, 20)
-  .map(ev => {
-    const [ic, text] = FP_EVENT[ev.kind](ev);
-    return { at: ev.at, html: `<button class="news-ann ${ev.kind}" data-go="${ev.kind === 'perk' ? 'cards' : 'fap'}"><span class="news-ann-ic">${ic}</span><span class="news-ann-text"><small>جق‌شمار</small>${text}</span><time>${fpAgo(ev.at)}</time></button>` };
-  });
+  .map(ev => ({ at: ev.at, html: `<article class="news-item fap-post ${ev.kind}" data-go="${ev.kind === 'perk' ? 'cards' : 'fap'}" role="button">
+      ${person({ id: ev.userId, name: ev.name }, fmtDateTime(ev.at))}
+      <p class="news-body"><span class="fap-tag">💦 جق‌شمار</span>${FP_POST[ev.kind](ev)}</p>
+    </article>` }));
 
 function eventsCard(d) {
   const evs = (d.events || []).filter(ev => FP_EVENT[ev.kind]).slice(0, 12);
