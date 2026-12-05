@@ -99,7 +99,7 @@ function jarCard(d) {
     ? `<div class="fp-shelf ${fap.shelfShown ? 'settled' : ''}" aria-label="${toFa(me.jars)} شیشه‌ی پر">${Array.from({ length: Math.min(me.jars, 8) }, (_, k) => `<span class="fp-mini" style="--k:${k}">${jarSvg(1, { age: 1 - k / Math.max(1, Math.min(me.jars, 8) - 1) })}</span>`).join('')}${me.jars > 8 ? `<b class="fp-more">×${toFa(me.jars)}</b>` : ''}</div>`
     : '<p class="fp-shelf-empty">قفسه هنوز خالیه. اولین شیشه رو پر کن 🫙</p>';
   return `<section class="card fp-jar-card">
-    <div class="fp-jar-wrap ${fill >= 0.85 ? 'stinky' : ''}">${jarSvg(fill, { big: true, label: `شیشه‌ی ${toFa(me.jars + 1)}`, stickers: (me.perks || []).slice(-3) })}</div>
+    <div class="fp-jar-wrap ${fill >= 0.85 ? 'stinky' : ''}">${jarSvg(fill, { big: true, label: `شیشه‌ی ${toFa(me.jars + 1)}` })}</div>
     <div class="fp-jar-text">
       <small>شیشه‌ی شماره‌ی ${toFa(me.jars + 1)}</small>
       <strong>${toFa(me.jarFill)} از ${toFa(size)}</strong>
