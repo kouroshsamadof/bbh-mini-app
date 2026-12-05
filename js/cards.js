@@ -12,6 +12,12 @@ const RARITY = {
   legendary: { fa: 'Legendary', gem: '★', rain: ['👑', '🌟', '✨', '💛'] },
 };
 const RARITY_ORDER = ['legendary', 'epic', 'rare', 'common'];
+/* Cards with their own artwork in assets/cards/<key>.jpg (the deck's illustrations); others show
+   their emoji until art exists. */
+const CARD_ART = new Set([]);
+const cardArt = (p, cls) => CARD_ART.has(p.key)
+  ? `<img class="${cls}" src="assets/cards/${p.key}.jpg?v=1" alt="" loading="lazy" decoding="async" draggable="false">`
+  : '';
 const cards = { filter: 'all', open: null, flipped: false };
 
 const cardNo = (p, total) => `${toFa(String(p.number).padStart(2, '0'))}/${toFa(total)}`;
@@ -22,7 +28,7 @@ function cardHtml(p, total, opts = {}) {
   const owners = p.owners || [];
   const front = `<div class="tc-face tc-front">
       <div class="tc-top"><b>${e(p.name)}</b><span class="tc-rarity"><bdi>${r.fa} ${r.gem}</bdi></span></div>
-      <div class="tc-art"><i class="tc-rays"></i><span class="tc-emoji">${p.emoji}</span></div>
+      <div class="tc-art">${cardArt(p, 'tc-img') || `<i class="tc-rays"></i><span class="tc-emoji">${p.emoji}</span>`}</div>
       <div class="tc-type"><span>نوع: جق 💦</span><span>#${toFa(String(p.number).padStart(2, '0'))}</span></div>
       <div class="tc-text"><b>${e(p.how)}</b><em>«${e(p.flavor || '')}»</em></div>
       <div class="tc-foot"><span>${owners.length ? `${toFa(owners.length)} نفر دارن` : 'هنوز کسی نداره'}</span><span>${cardNo(p, total)}</span></div>
@@ -181,7 +187,7 @@ window.cardDeck = () => {
   const list = d.me.perkList, got = list.filter(p => p.got);
   const top = got.slice().sort((a, b) => RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity) || b.number - a.number).slice(0, 3);
   const slot = p => p
-    ? `<button class="deck-card r-${p.rarity}" data-go="cards"><span class="deck-face"><i class="deck-gem">${RARITY[p.rarity].gem}</i><span class="deck-art">${p.emoji}</span></span><b>${e(p.name)}</b></button>`
+    ? `<button class="deck-card r-${p.rarity}" data-go="cards"><span class="deck-face"><i class="deck-gem">${RARITY[p.rarity].gem}</i>${cardArt(p, 'deck-img') || `<span class="deck-art">${p.emoji}</span>`}</span><b>${e(p.name)}</b></button>`
     : '<button class="deck-card empty" data-go="cards"><span class="deck-face"><span class="deck-art">？</span></span><b>خالی</b></button>';
   return `<section><div class="section-heading"><h2>کارت‌های برترت</h2><button class="link-btn" data-go="cards">${toFa(got.length)} از ${toFa(list.length)} ${i('chevron-left')}</button></div>
     <nav class="deck" aria-label="کارت‌های برتر">${[0, 1, 2].map(k => slot(top[k])).join('')}
