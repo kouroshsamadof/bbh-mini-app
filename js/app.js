@@ -178,7 +178,8 @@ async function refresh() {
   await loadAll();
   render();
   if (window.loadLeague) { await window.loadLeague(); if (state.screen === 'league') window.renderLeague?.(); else window.renderHomeLeague?.(); }
-  if (state.screen === 'fap' && window.loadFap) { await window.loadFap(); window.renderFap?.(); }
+  // the fap tab's live state also drives the red dot on its tab and the banner on home
+  if (window.loadFap) { await window.loadFap(); if (state.screen === 'fap') window.renderFap?.(); else if (state.screen === 'home') render(); }
 }
 
 function renderStatus() {
@@ -377,7 +378,7 @@ function homeView() {
   if (featured) todo.push(ballot(featured, true));
   todo.push('<div id="homeLeague" class="home-league"></div>');
   if (!featured) todo.push(`<div class="todo-row calm"><span class="todo-ico green">${i('check-check')}</span><span class="todo-text"><strong>پرونده‌ای برای رأی نداری</strong><small>${state.cases.length ? `${toFa(state.cases.length)} پرونده‌ی باز دیگر هست` : 'دادگاه امروز آرام است'}</small></span></div>`);
-  return `<section class="me-card ${pend.length ? 'is-pending' : ''}">
+  return `${window.fapHomeBanner?.() || ''}<section class="me-card ${pend.length ? 'is-pending' : ''}">
       <div class="me-top">${avatarHtml(me?.name || tgUser?.first_name, me?.id || ME_ID, 64, 'lg')}<div class="me-hello"><p class="greeting">${me ? `سلام ${e(me.name)}` : tgUser ? `سلام ${e(tgUser.first_name)}` : 'سلام!'}</p><h1>${title}</h1></div></div>
       ${me ? `<button class="me-stats" data-go="me" aria-label="امتیازهای من"><span><b>${signed(s.final)}</b><small>امتیاز</small></span><span><b>${toFa(rankOf(me.id))}</b><small>رتبه</small></span><span><b>${toFa(s.strikesLeft)}</b><small>استرایک</small></span></button>`
         : state.mode === 'live' ? `<button class="btn on-card wide" data-action="register">${i('plus')}عضویت در برادری</button>`
@@ -1197,13 +1198,15 @@ async function init() {
   if (fromUrl) history.replaceState({ screen: 'home' }, '', location.pathname);
   if (wanted && TITLES[wanted] && wanted !== 'home') showScreen(wanted);
   readPushState().then(() => { if (state.screen === 'home' || state.screen === 'me') render(); });
+  window.loadFap?.().then(() => { if (state.screen === 'home') render(); });   // live banner + tab dot
   // Live counts: every 15s while a case is open (others' votes show up quickly), otherwise every
   // minute, and right away when the app comes back from the background (phones pause timers there).
   let lastRefresh = Date.now();
   const quietRefresh = () => { lastRefresh = Date.now(); refresh(); };
   setInterval(() => {
     if (document.visibilityState !== 'visible' || state.mode !== 'live' || sheet().open) return;
-    if (Date.now() - lastRefresh >= (state.cases.length ? 15000 : 60000)) quietRefresh();
+    const every = window.fapIsLive?.() ? 10000 : state.cases.length ? 15000 : 60000;   // someone going: near-live
+    if (Date.now() - lastRefresh >= every) quietRefresh();
   }, 5000);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && state.mode === 'live' && Date.now() - lastRefresh > 5000) quietRefresh();

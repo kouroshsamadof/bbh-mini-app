@@ -7,6 +7,7 @@ fastest), not part of the jar.
 
 Days are local days in the league's time zone, so streaks and the calendar match the league.
 """
+import json
 from datetime import date, datetime, timedelta, timezone
 
 import league   # time zone and local day
@@ -31,7 +32,19 @@ CREATE TABLE IF NOT EXISTS fap_sessions (
 );
 CREATE INDEX IF NOT EXISTS idx_fap_user ON fap_sessions(user_id, status);
 CREATE INDEX IF NOT EXISTS idx_fap_day ON fap_sessions(day);
+CREATE TABLE IF NOT EXISTS fap_events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id    INTEGER NOT NULL,
+    kind       TEXT NOT NULL,              -- start | finish | log | cancel | jar | perk | cheer
+    target_id  INTEGER,                    -- cheer: who was cheered
+    detail     TEXT,                       -- JSON
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fap_events ON fap_events(created_at);
+CREATE TABLE IF NOT EXISTS fap_mutes (user_id INTEGER PRIMARY KEY);
 """
+CHEER_GAP_SECONDS = 45       # one cheer per person per 45s
+START_PUSH_GAP_MINUTES = 10  # restarting within 10 min doesn't alert everyone again
 
 
 class FapError(ValueError):
@@ -58,6 +71,47 @@ def _parse(value):
     return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
 
 
+def _event(conn, user_id, kind, now, detail=None, target_id=None):
+    conn.execute("INSERT INTO fap_events(user_id, kind, target_id, detail, created_at) VALUES (?,?,?,?,?)",
+                 (user_id, kind, target_id, json.dumps(detail or {}, ensure_ascii=False), _iso(now)))
+
+
+def _recent_event(conn, user_id, kind, since, target_id=None):
+    q = "SELECT 1 FROM fap_events WHERE user_id = ? AND kind = ? AND created_at >= ?"
+    args = [user_id, kind, _iso(since)]
+    if target_id is not None:
+        q += " AND target_id = ?"
+        args.append(target_id)
+    return conn.execute(q, args).fetchone() is not None
+
+
+def muted(conn):
+    return {r[0] for r in conn.execute("SELECT user_id FROM fap_mutes")}
+
+
+def set_muted(conn, user_id, on):
+    with conn:
+        if on:
+            conn.execute("INSERT OR IGNORE INTO fap_mutes(user_id) VALUES (?)", (user_id,))
+        else:
+            conn.execute("DELETE FROM fap_mutes WHERE user_id = ?", (user_id,))
+
+
+def cheer(conn, user_id, target_id, now=None):
+    """Cheer someone whose stopwatch is running. Returns False if you cheered them just now."""
+    now = now or _now()
+    if target_id == user_id:
+        raise FapError("cheer someone else")
+    row = _running(conn, target_id)
+    if not row or (now - _parse(row["started_at"])).total_seconds() > MAX_SECONDS:
+        raise FapError("not running", 409)
+    with conn:
+        if _recent_event(conn, user_id, "cheer", now - timedelta(seconds=CHEER_GAP_SECONDS), target_id):
+            return False
+        _event(conn, user_id, "cheer", now, target_id=target_id)
+    return True
+
+
 def _running(conn, user_id):
     return conn.execute("SELECT * FROM fap_sessions WHERE user_id = ? AND status = 'running' ORDER BY id DESC LIMIT 1",
                         (user_id,)).fetchone()
@@ -69,11 +123,13 @@ def start(conn, user_id, now=None):
     with conn:
         row = _running(conn, user_id)
         if row and (now - _parse(row["started_at"])).total_seconds() <= MAX_SECONDS:
-            return {"id": row["id"], "startedAt": row["started_at"]}
+            return {"id": row["id"], "startedAt": row["started_at"], "alert": False}
         if row:   # left running for hours: drop it and start fresh
             conn.execute("UPDATE fap_sessions SET status = 'cancelled', ended_at = ? WHERE id = ?", (_iso(now), row["id"]))
+        alert = not _recent_event(conn, user_id, "start", now - timedelta(minutes=START_PUSH_GAP_MINUTES))
         cur = conn.execute("INSERT INTO fap_sessions(user_id, started_at, status) VALUES (?, ?, 'running')", (user_id, _iso(now)))
-        return {"id": cur.lastrowid, "startedAt": _iso(now)}
+        _event(conn, user_id, "start", now)
+        return {"id": cur.lastrowid, "startedAt": _iso(now), "alert": alert}
 
 
 def stop(conn, user_id, now=None):
@@ -86,21 +142,28 @@ def stop(conn, user_id, now=None):
         seconds = int((now - _parse(row["started_at"])).total_seconds())
         too_short = seconds < MIN_SECONDS
         before = _count(conn, user_id)
+        had = perks_of(_sessions(conn, user_id), league.local_today(now))
         if too_short:   # committed before raising, so the stopwatch really stops
             conn.execute("UPDATE fap_sessions SET status = 'cancelled', ended_at = ? WHERE id = ?", (_iso(now), row["id"]))
+            _event(conn, user_id, "cancel", now)
         else:
             seconds = min(seconds, MAX_SECONDS)
             conn.execute("UPDATE fap_sessions SET status = 'done', ended_at = ?, seconds = ?, day = ? WHERE id = ?",
                          (_iso(now), seconds, league.local_today(now).isoformat(), row["id"]))
     if too_short:
         raise FapError("too short", 422)
-    return _result(conn, user_id, before, seconds)
+    return _result(conn, user_id, before, seconds, had, now)
 
 
 def cancel(conn, user_id, now=None):
+    """Returns True if a running stopwatch was cancelled."""
+    now = now or _now()
     with conn:
-        conn.execute("UPDATE fap_sessions SET status = 'cancelled', ended_at = ? WHERE user_id = ? AND status = 'running'",
-                     (_iso(now or _now()), user_id))
+        cur = conn.execute("UPDATE fap_sessions SET status = 'cancelled', ended_at = ? WHERE user_id = ? AND status = 'running'",
+                           (_iso(now), user_id))
+        if cur.rowcount:
+            _event(conn, user_id, "cancel", now)
+    return bool(cur.rowcount)
 
 
 def log(conn, user_id, minutes, days_ago=0, now=None):
@@ -114,10 +177,11 @@ def log(conn, user_id, minutes, days_ago=0, now=None):
     end = now - timedelta(days=days_ago)
     with conn:
         before = _count(conn, user_id)
+        had = perks_of(_sessions(conn, user_id), league.local_today(now))
         conn.execute("INSERT INTO fap_sessions(user_id, started_at, ended_at, seconds, day, status, logged) "
                      "VALUES (?, ?, ?, ?, ?, 'done', 1)",
                      (user_id, _iso(end - timedelta(minutes=minutes)), _iso(end), minutes * 60, day.isoformat()))
-    return _result(conn, user_id, before, minutes * 60)
+    return _result(conn, user_id, before, minutes * 60, had, now, kind="log")
 
 
 def delete(conn, user_id, session_id):
@@ -128,14 +192,84 @@ def delete(conn, user_id, session_id):
         raise FapError("session not found", 404)
 
 
+# Perks: (key, emoji, name, how to get it). Checked against a person's finished sessions.
+PERKS = [
+    ("first", "💧", "اولین قطره", "اولین بار رو ثبت کن"),
+    ("double", "✌️", "دوبل", "دو بار در یک روز"),
+    ("hattrick", "🎩", "هت‌تریک", "سه بار در یک روز"),
+    ("quick", "⚡", "زودانزال", "یه دفعه‌ی زیر یک دقیقه"),
+    ("marathon", "🏃", "ماراتنی", "یه دفعه‌ی بیست دقیقه یا بیشتر"),
+    ("owl", "🦉", "جغد شب", "بین ۲ تا ۵ صبح"),
+    ("breakfast", "🍳", "صبحانه‌ی قهرمانان", "بین ۶ تا ۹ صبح"),
+    ("iron", "💪", "مچ آهنین", "هفت روز پشت‌سرهم"),
+    ("jar1", "🫙", "شیشه‌ی اول", "اولین شیشه رو پر کن"),
+    ("jar5", "🏺", "کلکسیونر", "پنج شیشه‌ی پر"),
+    ("jar10", "🏭", "کارخونه", "ده شیشه‌ی پر"),
+    ("monk", "🧘", "راهب", "یه هفته هیچی، بعد از اینکه شروع کردی"),
+]
+
+
+def perks_of(sessions, today):
+    """Set of perk keys earned by one person's finished sessions (dicts with day, seconds, logged,
+    started_at). Hour-based perks only count timed sessions."""
+    if not sessions:
+        return set()
+    got = {"first"}
+    per_day = {}
+    for r in sessions:
+        per_day[r["day"]] = per_day.get(r["day"], 0) + 1
+        if not r["logged"] and r["seconds"]:
+            if r["seconds"] < 60:
+                got.add("quick")
+            if r["seconds"] >= 20 * 60:
+                got.add("marathon")
+            hour = _parse(r["started_at"]).astimezone(league.TZ).hour
+            if 2 <= hour < 5:
+                got.add("owl")
+            if 6 <= hour < 9:
+                got.add("breakfast")
+    if max(per_day.values()) >= 2:
+        got.add("double")
+    if max(per_day.values()) >= 3:
+        got.add("hattrick")
+    days = sorted(date.fromisoformat(d) for d in per_day)
+    run = best = 1
+    for a, b in zip(days, days[1:]):
+        run = run + 1 if (b - a).days == 1 else 1
+        best = max(best, run)
+    if best >= 7:
+        got.add("iron")
+    gaps = [(b - a).days - 1 for a, b in zip(days, days[1:])] + [(today - days[-1]).days]
+    if max(gaps) >= 7:
+        got.add("monk")
+    jars = len(sessions) // JAR_SIZE
+    got.update(k for k, n in (("jar1", 1), ("jar5", 5), ("jar10", 10)) if jars >= n)
+    return got
+
+
+def _sessions(conn, user_id):
+    return [dict(r) for r in conn.execute(
+        "SELECT day, seconds, logged, started_at FROM fap_sessions WHERE user_id = ? AND status = 'done'", (user_id,))]
+
+
 def _count(conn, user_id):
     return conn.execute("SELECT COUNT(*) FROM fap_sessions WHERE user_id = ? AND status = 'done'", (user_id,)).fetchone()[0]
 
 
-def _result(conn, user_id, before, seconds):
+def _result(conn, user_id, before, seconds, had=frozenset(), now=None, kind="finish"):
+    now = now or _now()
     after = _count(conn, user_id)
-    return {"seconds": seconds, "count": after, "jars": after // JAR_SIZE, "jarFill": after % JAR_SIZE,
-            "jarFilled": after // JAR_SIZE > before // JAR_SIZE}
+    new = perks_of(_sessions(conn, user_id), league.local_today(now)) - set(had)
+    out = {"seconds": seconds, "count": after, "jars": after // JAR_SIZE, "jarFill": after % JAR_SIZE,
+           "jarFilled": after // JAR_SIZE > before // JAR_SIZE,
+           "newPerks": [{"key": k, "emoji": e, "name": n} for k, e, n, _ in PERKS if k in new]}
+    with conn:
+        _event(conn, user_id, kind, now, {"seconds": seconds, "jarFill": out["jarFill"], "jars": out["jars"]})
+        if out["jarFilled"]:
+            _event(conn, user_id, "jar", now, {"jars": out["jars"]})
+        for p in out["newPerks"]:
+            _event(conn, user_id, "perk", now, p)
+    return out
 
 
 def _streaks(days, today):
@@ -162,7 +296,11 @@ def overview(conn, user_id, names, now=None):
     now = now or _now()
     today = league.local_today(now)
     month_start = league.period_of(today)[2]
-    rows = conn.execute("SELECT id, user_id, seconds, day, logged, ended_at FROM fap_sessions WHERE status = 'done'").fetchall()
+    rows = conn.execute("SELECT id, user_id, seconds, day, logged, started_at, ended_at FROM fap_sessions WHERE status = 'done'").fetchall()
+    by_user = {}
+    for r in rows:
+        by_user.setdefault(r["user_id"], []).append(r)
+    earned = {uid: perks_of(rs, today) for uid, rs in by_user.items()}
     fresh = _iso(now - timedelta(seconds=MAX_SECONDS))    # a stopwatch left on for hours isn't "live"
     running = {r["user_id"]: r["started_at"] for r in conn.execute(
         "SELECT user_id, started_at FROM fap_sessions WHERE status = 'running' AND started_at >= ?", (fresh,))}
@@ -191,14 +329,15 @@ def overview(conn, user_id, names, now=None):
                 "totalSeconds": p["seconds"], "avgSeconds": round(p["timedSeconds"] / p["timed"]) if p["timed"] else None,
                 "longestSeconds": p["longest"] or None, "fastestSeconds": p["fastest"],
                 "streak": current, "bestStreak": longest_streak, "daysSince": since,
-                "running": uid in running, "today": p["today"]}
+                "running": uid in running, "today": p["today"],
+                "perks": [e for k, e, _, _ in PERKS if k in earned.get(uid, ())]}
 
     board = [card(uid, p) for uid, p in people.items()]
     for uid in running:
         if uid not in people:
             board.append({"userId": uid, "name": names.get(uid, "عضو پیشین"), "count": 0, "month": 0, "jars": 0, "jarFill": 0,
                           "totalSeconds": 0, "avgSeconds": None, "longestSeconds": None, "fastestSeconds": None,
-                          "streak": 0, "bestStreak": 0, "daysSince": None, "running": True, "today": 0})
+                          "streak": 0, "bestStreak": 0, "daysSince": None, "running": True, "today": 0, "perks": []})
     board.sort(key=lambda c: (-c["jars"], -c["jarFill"], -c["totalSeconds"]))
 
     # the crew calendar: per day, how many and who
@@ -222,11 +361,23 @@ def overview(conn, user_id, names, now=None):
     me = next((c for c in board if c["userId"] == user_id), None) or {
         "userId": user_id, "name": names.get(user_id, ""), "count": 0, "month": 0, "jars": 0, "jarFill": 0,
         "totalSeconds": 0, "avgSeconds": None, "longestSeconds": None, "fastestSeconds": None,
-        "streak": 0, "bestStreak": 0, "daysSince": None, "running": False, "today": 0}
+        "streak": 0, "bestStreak": 0, "daysSince": None, "running": False, "today": 0, "perks": []}
     mine_running = _running(conn, user_id)
+    live = sorted(({"userId": uid, "name": names.get(uid, "عضو پیشین"), "startedAt": at,
+                    "cheers": conn.execute("SELECT COUNT(*) FROM fap_events WHERE kind = 'cheer' AND target_id = ? AND created_at >= ?",
+                                           (uid, at)).fetchone()[0]}
+                   for uid, at in running.items()), key=lambda x: x["startedAt"])
+    events = []
+    for ev in conn.execute("SELECT * FROM fap_events WHERE kind != 'cheer' ORDER BY id DESC LIMIT 30"):   # cheers live on the live card
+        events.append({"id": ev["id"], "kind": ev["kind"], "userId": ev["user_id"], "name": names.get(ev["user_id"], "عضو پیشین"),
+                       "targetId": ev["target_id"], "targetName": names.get(ev["target_id"]) if ev["target_id"] else None,
+                       "detail": json.loads(ev["detail"] or "{}"), "at": ev["created_at"]})
     return {
+        "live": live, "events": events, "muted": user_id in muted(conn),
         "today": today.isoformat(), "jarSize": JAR_SIZE, "maxLogDays": MAX_LOG_DAYS,
         "me": {**me, "runningSince": mine_running["started_at"] if mine_running else None,
+               "perkList": [{"key": k, "emoji": e, "name": n, "how": h, "got": k in earned.get(user_id, ())}
+                            for k, e, n, h in PERKS],
                "recent": [{"id": r["id"], "seconds": r["seconds"], "day": r["day"], "logged": bool(r["logged"]),
                            "endedAt": r["ended_at"]} for r in mine_rows]},
         "board": board,
@@ -235,3 +386,35 @@ def overview(conn, user_id, names, now=None):
                  "today": sum(1 for r in rows if r["day"] == today.isoformat()),
                  "month": sum(c["month"] for c in board), "running": len(running)},
     }
+
+
+# ---------------------------------------------------------------- alerts
+def _fa(n):
+    return str(n).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹"))
+
+
+def _clock(seconds):
+    m, s = divmod(int(seconds or 0), 60)
+    h, m = divmod(m, 60)
+    return _fa(f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}")
+
+
+def alert_for(kind, name, res=None, cheerer=None):
+    """(title, body) for a push about someone's session, or None. Finishing folds the jar and any
+    new perks into one alert, so each event is one buzz, and every alert about a person uses the
+    same tag so "started" is replaced by "finished"."""
+    res = res or {}
+    if kind == "start":
+        return f"🔴 {name} شروع کرد", "جق‌شمار روشنه. برو تشویقش کن 👏"
+    if kind == "cancel":
+        return f"😶 {name} نصفه ول کرد", "شیشه‌ش خشک موند."
+    if kind in ("finish", "log"):
+        title = f"🫙 {name} شیشه‌ی شماره‌ی {_fa(res['jars'])} رو پر کرد 🤢" if res.get("jarFilled") else f"💦 {name} تموم کرد"
+        body = (f"{_clock(res['seconds'])} طول کشید" if kind == "finish" else "دستی ثبت کرد") + \
+            (f"، شیشه‌ش {_fa(res['jarFill'])} از {_fa(JAR_SIZE)}" if not res.get("jarFilled") else "")
+        if res.get("newPerks"):
+            body += " — نشان " + "، ".join(f"«{p['name']}» {p['emoji']}" for p in res["newPerks"])
+        return title, body
+    if kind == "cheer":
+        return f"👏 {cheerer} داره تشویقت می‌کنه", "ادامه بده قهرمان 💪"
+    return None

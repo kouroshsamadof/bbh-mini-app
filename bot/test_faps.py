@@ -10,6 +10,7 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlencode
 
 _bootstrap = tempfile.TemporaryDirectory()
@@ -88,6 +89,22 @@ class FapLogic(unittest.TestCase):
         self.assertEqual(datetime.fromisoformat(o["calendar"][0]["day"]).weekday(), 5)   # weeks start Saturday
         self.assertEqual(o["crew"]["running"], 1)
 
+    def test_perks(self):
+        r = self.session(1, self.day, seconds=40, hour=3)        # 3am, 40 seconds
+        self.assertEqual({p["key"] for p in r["newPerks"]}, {"first", "quick", "owl"})
+        r = self.session(1, self.day, seconds=25 * 60, hour=7)
+        self.assertEqual({p["key"] for p in r["newPerks"]}, {"marathon", "breakfast", "double"})
+        self.assertEqual(self.session(1, self.day, seconds=100, hour=12)["newPerks"][0]["key"], "hattrick")
+        self.assertEqual(self.session(1, self.day, seconds=100, hour=13)["newPerks"], [])   # nothing new
+        for n in range(1, 7):
+            self.session(1, self.day + timedelta(days=n))
+        o = faps.overview(self.conn, 1, NAMES, at(self.day + timedelta(days=6), 23))
+        got = {p["key"] for p in o["me"]["perkList"] if p["got"]}
+        self.assertTrue({"iron", "jar1"} <= got)
+        self.assertNotIn("monk", got)
+        o = faps.overview(self.conn, 1, NAMES, at(self.day + timedelta(days=14), 12))
+        self.assertIn("🧘", o["me"]["perks"])                     # a week dry
+
     def test_log_afterwards_and_delete(self):
         r = faps.log(self.conn, 1, 12, 1, now=at(self.day, 9))
         self.assertEqual((r["count"], r["seconds"]), (1, 720))
@@ -120,7 +137,8 @@ class FapApi(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.path = str(Path(self.temp.name) / "api.db")
         self.db = Database(self.path)
-        self.db.upsert_member(101, "m101", "عضو اول", None)
+        for uid, name in ((101, "عضو اول"), (202, "عضو دوم"), (303, "عضو سوم")):
+            self.db.upsert_member(uid, "m" + str(uid), name, None)
         api._conn = sqlite3.connect(self.path, check_same_thread=False)
         api._conn.row_factory = sqlite3.Row
 
@@ -157,6 +175,36 @@ class FapApi(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/fap/log", {"minutes": 999})[0], 400)
         o = self.request("GET", "/api/fap")[1]
         self.assertEqual((o["me"]["count"], o["jarSize"], o["crew"]["count"]), (1, faps.JAR_SIZE, 1))
+
+    def test_alerts_cheers_and_mute(self):
+        sent = []
+        fake = lambda db, conn, lock, title, body, url="./", tag=None, to=None, exclude=(), wait=False: sent.append(
+            {"title": title, "body": body, "tag": tag, "to": to, "exclude": set(exclude)})
+        with patch("push.send", fake):
+            self.request("POST", "/api/fap/mute", {"muted": True}, uid=303)
+            self.request("POST", "/api/fap/start", {})
+            self.assertEqual(len(sent), 1)
+            self.assertIn("شروع کرد", sent[0]["title"])
+            self.assertEqual(sent[0]["tag"], "fap-101")
+            self.assertEqual(sent[0]["exclude"], {101, 303})           # not me, not the muted one
+            self.request("POST", "/api/fap/cancel", {})
+            self.assertIn("نصفه ول کرد", sent[1]["title"])
+            self.request("POST", "/api/fap/start", {})                 # restart right away: no second "started"
+            self.assertEqual(len(sent), 2)
+            # cheering: only the one running gets it, once per 45s, never yourself
+            self.assertEqual(self.request("POST", "/api/fap/cheer", {"user_id": 101}, uid=202)[1]["sent"], True)
+            self.assertEqual(sent[-1]["to"], [101])
+            self.assertIn("تشویقت", sent[-1]["title"])
+            self.assertEqual(self.request("POST", "/api/fap/cheer", {"user_id": 101}, uid=202)[1]["sent"], False)
+            self.assertEqual(self.request("POST", "/api/fap/cheer", {"user_id": 101})[0], 400)
+            self.assertEqual(self.request("POST", "/api/fap/cheer", {"user_id": 202}, uid=303)[0], 409)   # 202 isn't going
+            o = self.request("GET", "/api/fap", uid=202)[1]
+            self.assertEqual([(l["userId"], l["cheers"]) for l in o["live"]], [(101, 1)])
+            self.assertEqual([e["kind"] for e in o["events"]][:2], ["start", "cancel"])
+            self.assertTrue(self.request("GET", "/api/fap", uid=303)[1]["muted"])
+            self.request("POST", "/api/fap/log", {"minutes": 4})
+            self.assertIn("تموم کرد", sent[-1]["title"])
+            self.assertIn("اولین قطره", sent[-1]["body"])            # new perk folded into the same alert
 
 
 if __name__ == "__main__":
