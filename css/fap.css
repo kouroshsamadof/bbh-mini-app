@@ -151,10 +151,10 @@
 /* the nastier jar */
 .jar-glass-in{fill:color-mix(in srgb,#9db08a 10%,transparent)}
 .jar-tide{fill:none;stroke:#c9b56a;stroke-width:1.6;opacity:.45}
-.jar-crust{fill:#c7ad62;opacity:.85}
+.jar-crust{fill:#c7ad62;opacity:.5}
 .jar-skin{fill:none;stroke:rgb(255 255 255 / .55);stroke-width:2}
 .jar-mould{fill:#7d9a4a;opacity:.9}
-.jar-string{fill:none;stroke:#efe6c8;stroke-width:1.8;stroke-linecap:round;opacity:.85;transform-origin:top center}
+.jar-string{fill:none;stroke:#efe6c8;stroke-width:1.4;stroke-linecap:round;opacity:.85;transform-origin:top center}
 .jar-string-drop{fill:#efe6c8}
 .jar.big .jar-string{animation:jar-sway 3s ease-in-out infinite}
 @keyframes jar-sway{50%{transform:skewX(4deg)}}
@@ -166,7 +166,7 @@
 .jar-puddle{opacity:.9}
 .jar-tape rect{fill:#e9dcb0;stroke:#c7b682;stroke-width:1}
 .jar-tape text{font:900 9px Vazirmatn,system-ui,sans-serif;fill:#5d4a1f}
-.jar-sticker circle{fill:#fff;stroke:#d0c7e0;stroke-width:1.5}
+.jar-sticker circle{fill:#fff;stroke:#d0c7e0;stroke-width:1}
 .jar-fly.f3{animation:jar-fly 1.9s linear infinite;top:55%;left:30%}
 
 /* perks */

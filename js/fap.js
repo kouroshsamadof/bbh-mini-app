@@ -50,13 +50,13 @@ function jarSvg(fill, opts = {}) {
   const bubbles = big && f > 0.05 ? [30, 48, 64, 80, 92].map((x, k) => `<circle class="jar-bubble" cx="${x}" cy="150" r="${1.4 + (k % 3)}" style="animation-delay:${k * 0.7}s"/>`).join('') : '';
   const mould = f > 0.5 ? [[34, 47, 2.4], [41, 49, 1.6], [72, 46, 2], [79, 48, 1.2], [58, 50, 1.4]].map(([x, yy, r]) => `<circle cx="${x}" cy="${yy}" r="${r}" class="jar-mould"/>`).join('') : '';
   // strings of goo from the lid, swaying (always there: nobody ever washes this jar)
-  const strings = [[34, 22], [55, 34], [80, 16], [92, 26]].slice(0, big ? 4 : 2).map(([x, len], k) =>
+  const strings = (big ? [[40, 10], [80, 14]] : []).map(([x, len], k) =>
     `<path class="jar-string" style="animation-delay:${k * 0.6}s" d="M${x} 42 q${k % 2 ? 3 : -3} ${len / 2} 0 ${len}"/><circle class="jar-string-drop" cx="${x}" cy="${42 + len}" r="${big ? 2.2 : 1.6}"/>`).join('');
-  const tides = [70, 96, 122].filter(t => t < 48 + y).map(t => `<path class="jar-tide" d="M15 ${t} q22 -3 45 0 t45 0"/>`).join('');
-  const smudges = big ? '<g class="jar-smudge"><ellipse cx="84" cy="80" rx="7" ry="9"/><ellipse cx="84" cy="80" rx="4.5" ry="6"/><ellipse cx="84" cy="80" rx="2" ry="3"/><ellipse cx="32" cy="130" rx="6" ry="8" transform="rotate(-20 32 130)"/><ellipse cx="32" cy="130" rx="3.5" ry="5" transform="rotate(-20 32 130)"/><path d="M60 62 q14 6 30 2" /></g>' : '';
+  const tides = '';
+  const smudges = '';
   const stickers = (opts.stickers || []).slice(0, 3).map((em, k) => {
-    const [cx, cy, r] = [[36, 104, -14], [82, 118, 10], [56, 140, 6]][k];
-    return `<g class="jar-sticker" transform="rotate(${r} ${cx} ${cy})"><circle cx="${cx}" cy="${cy}" r="11"/><text x="${cx}" y="${cy + 4.5}" text-anchor="middle" font-size="13">${em}</text></g>`;
+    const cx = 60 + (k - 1) * 20, cy = 92;
+    return `<g class="jar-sticker"><circle cx="${cx}" cy="${cy}" r="8"/><text x="${cx}" y="${cy + 3.4}" text-anchor="middle" font-size="9.5">${em}</text></g>`;
   }).join('');
   return `<svg class="jar ${big ? 'big' : ''} ${full ? 'full' : ''}" viewBox="-6 0 132 186" role="img" aria-label="شیشه ${toFa(Math.round(f * 100))}٪ پر">
     <defs>
@@ -67,7 +67,7 @@ function jarSvg(fill, opts = {}) {
     <g clip-path="url(#${id})">
       <rect x="10" y="36" width="100" height="130" class="jar-glass-in"/>
       ${tides}
-      <path class="jar-crust" d="M14 152 q8 -6 14 -2 t16 -3 t14 2 t16 -4 t14 3 t16 -2 V170 H14 Z"/>
+      <path class="jar-crust" d="M14 156 q10 -3 20 -1 t20 -1 t20 1 t20 -1 t20 1 V170 H14 Z"/>
       <g class="jar-liquid" style="transform:translateY(${y}px)">
         <path class="jar-wave" d="M-120 48 q15 -7 30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 t30 0 V200 H-120 Z" fill="url(#${id}g)"/>
         <path class="jar-skin" d="M14 50 q10 -3 20 0 t20 0 t20 0 t20 0 t20 0"/>
@@ -84,8 +84,8 @@ function jarSvg(fill, opts = {}) {
     <rect x="20" y="26" width="80" height="16" rx="5" class="jar-neck"/>
     <g class="jar-lid-g ${full ? 'shut' : ''}">
       <rect x="16" y="11" width="88" height="17" rx="6" class="jar-lid"/>
-      <circle cx="30" cy="17" r="3" class="jar-rust"/><circle cx="74" cy="21" r="2.2" class="jar-rust"/><circle cx="92" cy="15" r="1.6" class="jar-rust"/>
-      <path class="jar-crust-drip" d="M24 28 q1 6 3 6 q2 0 2 -6z M62 28 q0 4 2 4 q2 0 2 -4z M88 28 q1 8 3 8 q2 0 2 -8z"/>
+      <circle cx="30" cy="17" r="2" class="jar-rust"/>
+      <path class="jar-crust-drip" d="M86 28 q1 5 3 5 q2 0 2 -5z"/>
     </g>
     ${f >= 0.7 ? `<path class="jar-drip" d="M100 44 q5 14 3 ${f >= 0.9 ? 52 : 26} q-1 6 -4 6 q-3 0 -3 -6 q0 -${f >= 0.9 ? 40 : 18} 4 -${f >= 0.9 ? 52 : 26}z" fill="url(#${id}g)"/><path class="jar-drip d2" d="M21 44 q-4 10 -2 ${f >= 0.9 ? 40 : 18} q1 5 3 5 q2 0 2 -5 q0 -${f >= 0.9 ? 30 : 12} -3 -${f >= 0.9 ? 40 : 18}z" fill="url(#${id}g)"/>` : ''}
     ${f >= 0.85 && big ? '<path class="jar-stink" d="M40 6 q-6 -8 0 -16 q6 -8 0 -16"/><path class="jar-stink s2" d="M62 4 q-6 -8 0 -16 q6 -8 0 -16"/><path class="jar-stink s3" d="M84 6 q-6 -8 0 -16 q6 -8 0 -16"/>' : ''}
@@ -103,7 +103,7 @@ function jarCard(d) {
     <div class="fp-jar-text">
       <small>شیشه‌ی شماره‌ی ${toFa(me.jars + 1)}</small>
       <strong>${toFa(me.jarFill)} از ${toFa(size)}</strong>
-      <span>${me.jarFill === size - 1 ? 'فقط یکی دیگه تا سر رفتن! 🤢' : me.jarFill === 0 ? 'شیشه‌ی «تازه». کسی نشستش 🤢' : `${toFa(size - me.jarFill)} بار دیگه تا پر شدن`}</span>
+      <span>${me.jarFill === size - 1 ? 'فقط یکی دیگه تا سر رفتن! 🤢' : me.jarFill === 0 ? 'شیشه‌ی تازه 🫙' : `${toFa(size - me.jarFill)} بار دیگه تا پر شدن`}</span>
     </div>
     <div class="fp-shelf-wrap"><div class="fp-shelf-head"><b>قفسه‌ی شیشه‌های پر</b><span>${toFa(me.jars)}</span></div>${shelf}</div>
   </section>`;
