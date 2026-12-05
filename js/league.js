@@ -353,7 +353,7 @@ function feedCard(s) {
       </div>`;
     }).join('');
     return `<section class="lf-day">
-      <div class="lf-day-head"><b>${feedDayLabel(d.day)}</b><span>${d.entries.length ? `${toFa(d.entries.length)} نفر${photos.length ? ` · ${toFa(photos.length)} عکس` : ''}` : 'کسی تیک نزده 😴'}</span></div>
+      <div class="lf-day-head"><b>${feedDayLabel(d.day)}</b><span>${d.entries.length ? `${toFa(d.entries.length)} نفر${photos.length ? `، ${toFa(photos.length)} عکس` : ''}` : 'کسی تیک نزده 😴'}</span></div>
       ${rows}
     </section>`;
   }).join('');

@@ -178,6 +178,7 @@ async function refresh() {
   await loadAll();
   render();
   if (window.loadLeague) { await window.loadLeague(); if (state.screen === 'league') window.renderLeague?.(); else window.renderHomeLeague?.(); }
+  if (state.screen === 'fap' && window.loadFap) { await window.loadFap(); window.renderFap?.(); }
 }
 
 function renderStatus() {
@@ -193,8 +194,8 @@ function renderStatus() {
 }
 
 /* ---------------------------------------------------------- navigation */
-const TITLES = { home: 'خانه', cases: 'پرونده‌ها', league: 'لیگ', me: 'من', rankings: 'رتبه‌بندی', news: 'خبرها' };
-const TABS = ['home', 'cases', 'league', 'me'];
+const TITLES = { home: 'خانه', cases: 'پرونده‌ها', league: 'لیگ', fap: 'جق‌شمار', me: 'من', rankings: 'رتبه‌بندی', news: 'خبرها' };
+const TABS = ['home', 'cases', 'league', 'fap', 'me'];
 const PARENT = { rankings: 'home', news: 'home' };   // pushed pages, opened from home
 const scrollMemory = {};
 let pendingScreen = null, sheetPopping = false;   // sheetPopping: a back() for the sheet is already on its way
@@ -224,6 +225,7 @@ function showScreen(name, opts = {}) {
   enterScreen(screenDirection(prev, next));
   syncBackButton();
   if (state.screen === 'league' && window.onLeagueShow) window.onLeagueShow();
+  if (state.screen === 'fap' && window.onFapShow) window.onFapShow();
 }
 
 function screenDirection(prev, next) {
@@ -264,7 +266,7 @@ addEventListener('popstate', ev => {
 
 function render() {
   renderStatus();
-  const views = { home: homeView, cases: casesView, league: () => '<div id="leagueBox"></div>', me: meView, rankings: rankingsView, news: newsView };
+  const views = { home: homeView, cases: casesView, league: () => '<div id="leagueBox"></div>', fap: () => '<div id="fapBox"></div>', me: meView, rankings: rankingsView, news: newsView };
   $('#content').innerHTML = state.mode === 'loading' ? skeletonView() : views[state.screen]();
   const navName = { rankings: 'home', news: 'home' }[state.screen] || state.screen;
   $$('.nav-btn').forEach(b => b.toggleAttribute('aria-current', b.dataset.screen === navName));
@@ -272,6 +274,7 @@ function render() {
   document.title = `${TITLES[state.screen]}، عزیزم`;
   if (state.screen === 'home') window.renderHomeLeague?.();
   if (state.screen === 'league') window.renderLeague?.();
+  if (state.screen === 'fap') window.renderFap?.();
   startCountdowns();
   watchNewsRain();
 }
@@ -355,7 +358,7 @@ function ballot(c, featured = false) {
       ${['strike', 'clear'].map(ch => `<button class="vote-button" data-choice="${ch}" aria-pressed="${voted === ch}" data-action="vote" data-case="${c.id}" ${left ? '' : 'disabled'}>
         <span><i class="vote-ic">${i(voted === ch ? 'check' : labels[ch][1])}</i>${labels[ch][0]}</span><b>${toFa(ch === 'strike' ? c.strikes : c.clears)}</b></button>`).join('')}
     </div>`}
-    <div class="vote-progress" role="img" aria-label="${toFa(c.strikes)} ${labels.strike[0]}، ${toFa(c.clears)} ${labels.clear[0]}"><span style="width:${total ? c.strikes / total * 100 : 0}%"></span></div>
+    <div class="vote-progress ${total ? '' : 'empty'}" role="img" aria-label="${toFa(c.strikes)} ${labels.strike[0]}، ${toFa(c.clears)} ${labels.clear[0]}"><span style="width:${total ? c.strikes / total * 100 : 0}%"></span></div>
     <div class="ballot-footer"><span>${i('users')}${total ? `${toFa(total)} نفر رأی داده` : 'هنوز کسی رأی نداده'}</span><span class="timer">${i('clock-3')}<span data-closes="${e(c.closes_at)}">${left ? clock(left) : 'تمام شد'}</span></span></div>
     ${canClose ? `<button class="btn soft wide" data-action="close-case" data-case="${c.id}">${i('check-check')}اعلام نتیجه</button>` : ''}
     ${voted && left ? `<p class="form-hint">${i('check-check')}تا پایان زمان می‌توانی رأیت را عوض کنی.</p>` : ''}
@@ -421,7 +424,7 @@ function appealedCase(c) {
   const o = c.original || [...state.history, ...state.cases].find(x => x.id === c.appeal_of) || { id: c.appeal_of };
   const tally = (o.strikes || o.clears) ? `${toFa(o.strikes || 0)} استرایک، ${toFa(o.clears || 0)} بخشش` : '';
   return `<div class="appealed-case">
-    <div class="appealed-head">${i('scale')}<span>پرونده‌ی ${toFa(o.id)}${o.closes_at ? ` · ${fmtDate(o.closes_at)}` : ''}</span>${tally ? `<em>${tally}</em>` : ''}</div>
+    <div class="appealed-head">${i('scale')}<span>پرونده‌ی ${toFa(o.id)}${o.closes_at ? `، ${fmtDate(o.closes_at)}` : ''}</span>${tally ? `<em>${tally}</em>` : ''}</div>
     ${o.reason ? `<p>«${e(o.reason)}»</p>` : ''}
     ${o.proposer_name ? `<small>شاکی: ${e(o.proposer_name)} — نتیجه: یک استرایک برای ${e(c.target_name || nameOf(c.target_id))}</small>` : ''}
     <strong class="appeal-ask">این استرایک پاک شود؟</strong>

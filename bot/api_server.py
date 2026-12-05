@@ -36,6 +36,7 @@ load_dotenv()
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import faps
 import kudos
 import league
 import reactions
@@ -185,6 +186,18 @@ def _get_conn():
 
 
 _reactions_ready = None
+_faps_ready = None
+
+
+def _fap_conn():
+    """Connection with the fap_sessions table guaranteed to exist."""
+    global _faps_ready
+    conn = _get_conn()
+    if _faps_ready is not conn:
+        with _lock:
+            faps.ensure_schema(conn)
+        _faps_ready = conn
+    return conn
 
 
 def _react_conn():
@@ -583,6 +596,19 @@ class Handler(BaseHTTPRequestHandler):
                 state = league.state(conn, user["id"])
             self._send_json(200, state)
             return
+        if path == "/api/fap":
+            user = _request_user(self.headers)
+            if not user:
+                self._send_json(401, {"error": "not authorized"})
+                return
+            if not _can_create_case(user):
+                self._send_json(403, {"error": "register first"})
+                return
+            conn = _fap_conn()
+            with _lock:
+                body = faps.overview(conn, user["id"], league._names(conn))
+            self._send_json(200, body)
+            return
         if path == "/api/league/feed":
             user = _request_user(self.headers)
             if not user:
@@ -670,6 +696,37 @@ class Handler(BaseHTTPRequestHandler):
             return
         _delete_photo(old)
         self._send_json(200, {"ok": True})
+
+    def _fap_post(self, path, user, data):
+        """«جق‌شمار» endpoints. Returns True when the path was one of them."""
+        if not path.startswith("/api/fap/"):
+            return False
+        if not _can_create_case(user):
+            self._send_json(403, {"error": "register first"})
+            return True
+        conn, uid = _fap_conn(), user["id"]
+        try:
+            with _lock:
+                if path == "/api/fap/start":
+                    self._send_json(200, {"ok": True, **faps.start(conn, uid)})
+                elif path == "/api/fap/stop":
+                    self._send_json(200, {"ok": True, **faps.stop(conn, uid)})
+                elif path == "/api/fap/cancel":
+                    faps.cancel(conn, uid)
+                    self._send_json(200, {"ok": True})
+                elif path == "/api/fap/log":
+                    self._send_json(200, {"ok": True, **faps.log(conn, uid, data.get("minutes"), data.get("days_ago", 0))})
+                elif path == "/api/fap/delete":
+                    sid = data.get("id")
+                    if not isinstance(sid, int) or isinstance(sid, bool):
+                        raise faps.FapError("invalid session")
+                    faps.delete(conn, uid, sid)
+                    self._send_json(200, {"ok": True})
+                else:
+                    self._send_json(404, {"error": "not found"})
+        except faps.FapError as error:
+            self._send_json(error.status, {"error": str(error)})
+        return True
 
     def _league_post(self, path, user, data):
         """Returns True when the path was a league endpoint."""
@@ -798,6 +855,8 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self._league_post(parsed_path, user, data):
+            return
+        if self._fap_post(parsed_path, user, data):
             return
 
         if parsed_path == "/api/news/react":

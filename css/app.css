@@ -517,3 +517,4 @@ dialog.closing::backdrop{animation:fade-out 240ms ease forwards}
 /* emoji rain / pops (js/fx.js) */
 .fx-layer{position:fixed;inset:0;z-index:300;pointer-events:none;overflow:hidden}
 .fx-drop{position:absolute;top:0;line-height:1;will-change:transform,opacity;filter:drop-shadow(0 3px 4px rgb(0 0 0 / .25))}
+.vote-progress.empty{background:var(--card-2)}
