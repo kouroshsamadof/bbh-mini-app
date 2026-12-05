@@ -499,3 +499,47 @@ dialog.closing::backdrop{animation:fade-out 240ms ease forwards}
 .settings-row .row-value.on{color:var(--green)}
 .settings-row .row-value+svg{margin-inline-start:0}
 
+
+/* The case an appeal is about, quoted inside the appeal ballot */
+.appealed-case{display:grid;gap:6px;padding:12px 14px;border:2px dashed color-mix(in srgb,var(--blue) 45%,var(--line));border-radius:18px;background:color-mix(in srgb,var(--blue) 7%,transparent)}
+.appealed-head{display:flex;align-items:center;gap:6px;font-size:.8125rem;font-weight:900;color:var(--blue-d)}
+.appealed-head svg{width:16px;height:16px}
+.appealed-head em{margin-inline-start:auto;font-style:normal;color:var(--muted);font-weight:800}
+.appealed-case p{margin:0;font-weight:800;line-height:1.7;overflow-wrap:anywhere}
+.appealed-case small{color:var(--muted);font-weight:700;font-size:.78rem;line-height:1.6}
+.appealed-case .appeal-ask{font-weight:900;font-size:1rem;margin-top:2px}
+.case-reason small{display:block;color:var(--muted);font-size:.72rem;font-weight:800}
+.react.dgaf,.pick.dgaf{background:color-mix(in srgb,#8e44ad 16%,var(--card));border-color:color-mix(in srgb,#8e44ad 50%,var(--line));color:#7d3c98}
+[data-theme=dark] .react.dgaf,[data-theme=dark] .pick.dgaf{color:#c39bd3}
+.react.dgaf.on{background:#8e44ad;border-color:#6c3483;color:#fff}
+.pick.dgaf{border:2px solid color-mix(in srgb,#8e44ad 50%,var(--line))}
+
+/* emoji rain / pops (js/fx.js) */
+.fx-layer{position:fixed;inset:0;z-index:300;pointer-events:none;overflow:hidden}
+.fx-drop{position:absolute;top:0;line-height:1;will-change:transform,opacity;filter:drop-shadow(0 3px 4px rgb(0 0 0 / .25))}
+.vote-progress.empty{background:var(--card-2)}
+
+/* profile photos */
+.avatar.has-photo{background-size:cover;background-position:center;color:transparent;text-shadow:none}
+.avatar-edit{position:relative;padding:0;border:0;background:none;border-radius:50%;flex:none}
+.avatar-cam{position:absolute;bottom:-2px;inset-inline-end:-2px;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--blue);color:#fff;border:3px solid var(--card)}
+.avatar-cam svg{width:14px;height:14px;stroke-width:2.6}
+.photo-preview{display:grid;place-items:center;margin:6px 0 16px}
+
+/* segmented switcher (shared): a plain row, and a coloured copy clipped to the active tab */
+.seg{--seg:var(--blue);--seg-d:var(--blue-d);position:relative;margin:0 0 14px;padding:4px;border-radius:18px;background:var(--card);border:2px solid var(--line);box-shadow:0 3px 0 var(--line)}
+.seg-row{display:flex}
+.seg-btn{flex:1 1 0;min-width:0;display:grid;place-items:center;min-height:40px;padding:0 6px;border:0;border-radius:13px;background:none;color:var(--muted);font-weight:900;font-size:.82rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;-webkit-tap-highlight-color:transparent}
+button.seg-btn:active{transform:scale(.96);transition:transform 100ms ease-out}
+.seg-active{position:absolute;inset:4px;pointer-events:none;border-radius:13px;background:var(--seg);box-shadow:inset 0 -3px 0 var(--seg-d);
+  clip-path:inset(0 calc(var(--i) * 100% / var(--n)) 0 calc((var(--n) - 1 - var(--i)) * 100% / var(--n)) round 13px);
+  transition:clip-path 320ms cubic-bezier(.23,1,.32,1)}
+.seg-active .seg-btn{color:#fff}
+#fapBox .seg{--seg:#8e44ad;--seg-d:#6c3483}
+#leagueBox .seg{--seg:var(--orange);--seg-d:var(--orange-d)}
+.seg[data-seg="data-me-panel"]{--seg:var(--pink);--seg-d:var(--pink-d)}
+@media (prefers-reduced-motion:reduce){.seg-active{transition:none}}
+.group-label{margin:0 6px 6px;font-size:.75rem;font-weight:900;color:var(--muted)}
+.group-label + .surface{margin-top:0}
+button.todo-row{width:100%;text-align:start;color:var(--text)}
+button.todo-row>svg{width:18px;height:18px;color:var(--muted);margin-inline-start:auto}

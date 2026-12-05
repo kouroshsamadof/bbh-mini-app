@@ -64,12 +64,17 @@ class PushApi(unittest.TestCase):
         api.DB_PATH = self.path
         self.sent = []
         self.gone = set()
+        self.refused = set()
+        self.claims = []
 
         def fake_webpush(subscription_info, data, **kwargs):
             from pywebpush import WebPushException
             endpoint = subscription_info["endpoint"]
+            self.claims.append(dict(kwargs["vapid_claims"]))
             if endpoint in self.gone:
                 raise WebPushException("gone", response=SimpleNamespace(status_code=410))
+            if endpoint in self.refused:
+                raise WebPushException("refused", response=SimpleNamespace(status_code=403, text='{"reason":"BadJwtToken"}'))
             self.sent.append((endpoint, json.loads(data)))
         self.patches = [patch("pywebpush.webpush", fake_webpush), patch.object(push.threading, "Thread", InlineThread)]
         for p in self.patches:
@@ -127,6 +132,36 @@ class PushApi(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         self.request("POST", "/api/push/unsubscribe", {"endpoint": subscription(1)["endpoint"]})
         self.assertFalse(self.request("POST", "/api/push/status", {"endpoint": subscription(1)["endpoint"]})[1]["subscribed"])
+
+    def test_contact_claim_is_one_apple_accepts(self):
+        # Apple refuses every push (403 BadJwtToken) when "sub" is a reserved domain like .invalid.
+        self.request("POST", "/api/push/subscribe", {"subscription": subscription(1)})
+        self.request("POST", "/api/push/test")
+        sub = self.claims[-1]["sub"]
+        self.assertTrue(sub.startswith(("https://", "mailto:")), sub)
+        self.assertNotRegex(sub, r"\.(invalid|local|localhost|test|example)\b")
+        # and the real signer accepts it (the webpush mock above would not notice if it didn't)
+        from py_vapid import Vapid02, _check_sub
+        self.assertTrue(_check_sub(sub))
+        key = Vapid02()
+        key.generate_keys()
+        self.assertIn("Authorization", key.sign({"sub": sub, "aud": "https://web.push.apple.com"}))
+        for bad in ("mailto:admin@azizam.invalid", "mailto: <me@x.com>", "mailto:a@box.local", "nonsense",
+                    "https://kouroshsamadof.github.io/bbh-mini-app/"):
+            with patch.dict(os.environ, {"VAPID_CONTACT": bad}):
+                self.assertEqual(push._contact(), push.DEFAULT_CONTACT)
+        with patch.dict(os.environ, {"VAPID_CONTACT": "mailto:crew@gmail.com"}):
+            self.assertEqual(push._contact(), "mailto:crew@gmail.com")
+
+    def test_test_alert_reports_what_the_push_service_said(self):
+        self.request("POST", "/api/push/subscribe", {"subscription": subscription(1)})
+        status, body = self.request("POST", "/api/push/test")
+        self.assertEqual((status, body["sent"], body["failed"]), (200, 1, []))
+        self.refused.add(subscription(1)["endpoint"])
+        status, body = self.request("POST", "/api/push/test")
+        self.assertEqual(body["sent"], 0)
+        self.assertIn("403", body["failed"][0])
+        self.assertIn("BadJwtToken", body["failed"][0])
 
     def test_news_goes_to_everyone_but_the_author_and_dead_phones_are_dropped(self):
         self.subscribe_all()

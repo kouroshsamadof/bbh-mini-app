@@ -1,0 +1,220 @@
+/* «کلکسیون کارت‌ها» (js/cards.js): trading cards with a finish per rarity.
+   Sizes are in container units, so the same card works in the grid, the fan and held big. */
+#cardsBox .card{background:var(--card);border:2px solid var(--line);border-radius:22px;padding:16px;margin-bottom:16px;box-shadow:0 4px 0 var(--line)}
+#cardsBox .card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+#cardsBox .card-head h2{font-size:1.125rem;font-weight:900}
+#cardsBox .chip{padding:3px 10px;border-radius:999px;background:var(--card-2);font-size:.68rem;font-weight:900;color:var(--muted)}
+#cardsBox .empty-state{text-align:center;padding:18px 8px;color:var(--muted);font-weight:800}
+
+/* rarity palettes: frame, panel, art window, ink */
+.tc{--frame:linear-gradient(145deg,#e4e7ec,#9aa3ad 45%,#d7dbe1 70%,#8c95a0);--panel:linear-gradient(180deg,#f3f5f8,#dde2e8);--art:radial-gradient(circle at 50% 40%,#ffffff,#cfd6df);--ink:#2b3440;--sub:#5b6673;--holo:0;--edge:#8c95a0}
+.tc.r-rare{--frame:linear-gradient(145deg,#9fd2ff,#2f7df0 40%,#7cc0ff 65%,#1a5fd0);--panel:linear-gradient(180deg,#eef6ff,#cfe4ff);--art:radial-gradient(circle at 50% 40%,#ffffff,#8cc4ff);--ink:#14305a;--sub:#3c5b85;--holo:.18;--edge:#1a5fd0}
+.tc.r-epic{--frame:linear-gradient(145deg,#e2b8ff,#8e3fe0 40%,#c58cff 65%,#5a14a8);--panel:linear-gradient(180deg,#2c1745,#1a0d2c);--art:radial-gradient(circle at 50% 40%,#f3d9ff,#9b4ee8 60%,#4b1290);--ink:#f6ebff;--sub:#cfb3ee;--holo:.5;--edge:#8e3fe0}
+.tc.r-legendary{--frame:linear-gradient(145deg,#fff4bf,#e6b422 30%,#fff0a8 50%,#b8860b 70%,#ffe27a);--panel:linear-gradient(180deg,#2a2208,#120e02);--art:radial-gradient(circle at 50% 40%,#fff8d6,#f2c230 55%,#a86f00);--ink:#fff6d6;--sub:#f0d78a;--holo:.6;--edge:#e6b422}
+
+.tc{position:relative;container-type:inline-size;aspect-ratio:63/88;perspective:900px;cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.tc-inner{position:absolute;inset:0;transform-style:preserve-3d;transform:rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));transition:transform .55s var(--spring)}
+.tc.flipped .tc-inner,.tc.locked:not(.big) .tc-inner{transform:rotateX(var(--rx,0deg)) rotateY(calc(var(--ry,0deg) + 180deg))}
+.tc.active .tc-inner{transition:transform .08s linear}
+.tc-face{position:absolute;inset:0;overflow:hidden;border-radius:5.5cqi;padding:4.2cqi;background:var(--frame);backface-visibility:hidden;-webkit-backface-visibility:hidden;box-shadow:0 2cqi 5cqi rgb(0 0 0 / .35),inset 0 0 0 .8cqi rgb(255 255 255 / .35)}
+.tc-back{transform:rotateY(180deg)}
+
+/* front */
+.tc-front{display:flex;flex-direction:column;gap:2.4cqi}
+.tc-front>*:not(i){position:relative;z-index:1}
+.tc-front::before{content:"";position:absolute;inset:4.2cqi;border-radius:3cqi;background:var(--panel)}
+.tc-top{display:flex;align-items:baseline;justify-content:space-between;gap:2cqi;padding:2.4cqi 3.4cqi 0;color:var(--ink)}
+.tc-top b{font-size:8.6cqi;font-weight:900;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tc-top span{flex:none;font-size:4.6cqi;font-weight:900;color:var(--sub)}
+.tc-art{position:relative;margin:0 3.4cqi;aspect-ratio:4/3;display:grid;place-items:center;overflow:hidden;border-radius:2.4cqi;background:var(--art);box-shadow:inset 0 0 0 1cqi var(--edge),inset 0 1.5cqi 4cqi rgb(0 0 0 / .25)}
+.tc-rays{position:absolute;inset:-40%;background:repeating-conic-gradient(rgb(255 255 255 / .28) 0 8deg,transparent 8deg 20deg)}
+.r-epic .tc-rays,.r-legendary .tc-rays{animation:tc-spin 18s linear infinite}
+.r-common .tc-rays{opacity:.4}
+.tc-emoji{position:relative;font-size:30cqi;line-height:1;filter:drop-shadow(0 2cqi 2cqi rgb(0 0 0 / .35))}
+.tc-type{display:flex;justify-content:space-between;margin:0 3.4cqi;padding:1cqi 2.6cqi;border-radius:999px;background:rgb(0 0 0 / .12);font-size:4.4cqi;font-weight:900;color:var(--sub)}
+.tc-text{flex:1;display:flex;flex-direction:column;gap:1.4cqi;margin:0 3.4cqi;padding:2.6cqi 3cqi;border-radius:2.4cqi;background:rgb(255 255 255 / .35);color:var(--ink);overflow:hidden}
+.r-epic .tc-text,.r-legendary .tc-text{background:rgb(255 255 255 / .07)}
+.tc-text b{font-size:5.4cqi;font-weight:900;line-height:1.45}
+.tc-text em{font-size:4.8cqi;font-style:normal;font-weight:700;line-height:1.5;color:var(--sub)}
+.tc-foot{display:flex;justify-content:space-between;padding:0 3.4cqi 1.6cqi;font-size:4cqi;font-weight:900;color:var(--sub)}
+
+/* finishes */
+.tc-holo,.tc-glare,.tc-sparkle{position:absolute;inset:0;pointer-events:none;border-radius:inherit;z-index:2}
+.tc-holo{opacity:var(--holo);mix-blend-mode:color-dodge;background:
+  linear-gradient(115deg,transparent 18%,#ff2d95 28%,#ffd400 38%,#2dffb0 48%,#00b4ff 58%,#b02dff 68%,transparent 80%),
+  repeating-linear-gradient(55deg,rgb(255 255 255 / .0) 0 6px,rgb(255 255 255 / .18) 6px 7px);
+  background-size:260% 260%,100% 100%;background-position:var(--mx,50%) var(--my,50%),0 0;animation:tc-holo-idle 6s ease-in-out infinite alternate}
+.tc.active .tc-holo{animation:none}
+.r-legendary .tc-holo{mix-blend-mode:overlay}
+.tc-glare{opacity:0;mix-blend-mode:soft-light;background:radial-gradient(circle at var(--mx,30%) var(--my,20%),rgb(255 255 255 / .9),transparent 50%);transition:opacity .25s}
+.tc.active .tc-glare{opacity:.85}
+.r-rare .tc-front .tc-glare{opacity:.5;background:linear-gradient(110deg,transparent 35%,rgb(255 255 255 / .7) 48%,transparent 60%) no-repeat;background-size:250% 100%;animation:tc-sweep 4s ease-in-out infinite}
+.r-rare.active .tc-front .tc-glare{animation:none;background:radial-gradient(circle at var(--mx,30%) var(--my,20%),rgb(255 255 255 / .9),transparent 50%)}
+.tc-sparkle{mix-blend-mode:color-dodge;background-image:
+  radial-gradient(circle,#fff 0 1.2px,transparent 1.6px),radial-gradient(circle,#fff6b0 0 1px,transparent 1.4px),radial-gradient(circle,#fff 0 .8px,transparent 1.2px);
+  background-size:37px 41px,53px 47px,29px 31px;background-position:0 0,13px 21px,7px 3px;animation:tc-twinkle 2.2s ease-in-out infinite alternate}
+.r-legendary .tc-face{animation:tc-gold 5s linear infinite;background-size:200% 200%}
+@keyframes tc-holo-idle{from{background-position:10% 20%,0 0}to{background-position:90% 80%,0 0}}
+@keyframes tc-sweep{0%,40%{background-position:150% 0}100%{background-position:-60% 0}}
+@keyframes tc-twinkle{from{opacity:.35}to{opacity:1}}
+@keyframes tc-gold{to{background-position:200% 200%}}
+@keyframes tc-spin{to{transform:rotate(360deg)}}
+
+/* back */
+.tc-back{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2cqi;text-align:center;color:#e9ddff}
+.tc-back::before{content:"";position:absolute;inset:4.2cqi;border-radius:3cqi;background:
+  radial-gradient(circle at 50% 42%,#5b2a86 0 22%,transparent 23%),
+  repeating-radial-gradient(circle at 50% 42%,#2a1442 0 6px,#341a52 6px 12px)}
+.tc-back>*{position:relative}
+.tc-back-ring{display:grid;place-items:center;width:42cqi;height:42cqi;border-radius:50%;border:1.6cqi solid #f3c623;background:radial-gradient(circle,#8e44ad,#4a1d6e);box-shadow:0 0 6cqi rgb(243 198 35 / .45)}
+.tc-back-ring span{font-size:20cqi}
+.tc-back b{font-size:9cqi;font-weight:900;letter-spacing:.02em}
+.tc-back small{font-size:4.4cqi;font-weight:800;opacity:.7}
+.tc-back-info{display:grid;gap:1cqi;margin-top:2cqi;padding:2cqi 4cqi;border-radius:3cqi;background:rgb(0 0 0 / .3);font-size:4.6cqi;font-weight:800}
+.tc-lock{display:grid;gap:1cqi;margin-top:2cqi;padding:0 6cqi;font-size:9cqi}
+.tc-lock small{font-size:5cqi;font-weight:800;opacity:.9;line-height:1.5}
+.tc.locked .tc-back{filter:saturate(.75)}
+
+/* the screen */
+.tc-summary{margin:0 0 12px}
+.tc-progress{height:12px;border-radius:999px;background:var(--card-2);overflow:hidden}
+.tc-progress span{display:block;height:100%;border-radius:inherit;background:linear-gradient(90deg,#8e44ad,#e6b422)}
+.tc-counts{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
+.tc-count{display:grid;justify-items:center;gap:1px;padding:7px 2px;border-radius:14px;background:var(--card-2);font-size:.7rem;font-weight:900;color:var(--muted)}
+.tc-count i{font-style:normal;font-size:1rem}
+.tc-count b{color:var(--text);font-size:.85rem}
+.tc-count.r-common i{color:#9aa3ad}.tc-count.r-rare i{color:#2f7df0}.tc-count.r-epic i{color:#a45cf0}.tc-count.r-legendary i{color:#e6b422}
+.tc-tabs{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;margin:0 0 12px}
+.tc-tabs::-webkit-scrollbar{display:none}
+.tc-tab{flex:none;padding:6px 14px;border-radius:999px;border:2px solid var(--line);font-weight:900;font-size:.8rem;background:var(--card);color:var(--muted)}
+.tc-tab.on{background:var(--text);color:var(--bg);border-color:var(--text)}
+.tc-tab.on.r-rare{background:#2f7df0;border-color:#1a5fd0;color:#fff}
+.tc-tab.on.r-epic{background:#8e3fe0;border-color:#5a14a8;color:#fff}
+.tc-tab.on.r-legendary{background:#e6b422;border-color:#b8860b;color:#2a2208}
+.tc-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:18px}
+.tc-grid .tc{transition:transform .15s var(--ease-out)}
+.tc-grid .tc:active{transform:scale(.96)}
+.tc-collector{display:grid;grid-template-columns:28px 1fr auto auto;gap:8px;align-items:center;padding:8px 4px;border-top:1px solid var(--line)}
+.tc-collector.you{background:color-mix(in srgb,#8e44ad 9%,transparent);border-radius:12px}
+.tc-pos{text-align:center;font-weight:900;font-size:1.1rem}
+.tc-collector b{font-weight:900}
+.tc-mini-perks{font-size:.85rem;letter-spacing:-.1em}
+.tc-score{font-size:.75rem;font-weight:900;color:var(--muted)}
+
+/* holding a card */
+.tc-stage{position:fixed;inset:0;z-index:210;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;padding:24px;background:radial-gradient(circle at 50% 45%,rgb(40 22 60 / .94),rgb(6 4 10 / .97));touch-action:none}
+.tc-stage.open{display:flex;animation:pv-in .2s var(--ease-out)}
+.tc-stage .tc.big{width:min(78vw,330px)}
+.tc-close{position:absolute;top:calc(14px + env(safe-area-inset-top));right:16px;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;border:0;background:rgb(255 255 255 / .14);color:#fff}
+.tc-close svg{width:22px;height:22px}
+.tc-hint{color:rgb(255 255 255 / .75);font-weight:800;font-size:.85rem;text-align:center}
+.tc.big.revealing{animation:tc-reveal .9s cubic-bezier(.2,.9,.3,1.2)}
+@keyframes tc-reveal{from{transform:translateY(60vh) scale(.4) rotate(-25deg)}}
+.tc.big.flash::after{content:"";position:absolute;inset:-6%;border-radius:8%;background:radial-gradient(circle,#fff,rgb(255 255 255 / 0) 70%);animation:tc-flash .9s ease-out forwards;pointer-events:none;z-index:5}
+.tc.big.r-legendary.flash::after{background:radial-gradient(circle,#fff6c2,rgb(255 214 64 / 0) 70%)}
+@keyframes tc-flash{from{opacity:1;transform:scale(.6)}to{opacity:0;transform:scale(1.4)}}
+
+/* the fap tab's way in: a fan of your best cards */
+.tc-preview{display:flex;align-items:center;gap:14px;width:100%;text-align:start;color:var(--text)}
+.tc-fan{position:relative;flex:none;width:118px;height:96px}
+.tc-fan-card{position:absolute;left:50%;top:4px;width:62px;transform:translateX(-50%) translateX(calc(var(--k) * -24px)) rotate(calc(var(--k) * -11deg));transform-origin:50% 120%}
+.tc-fan-card .tc{pointer-events:none}
+.tc-preview-text{flex:1;display:grid;gap:2px}
+.tc-preview-text b{font-size:1.05rem;font-weight:900}
+.tc-preview-text small{color:var(--muted);font-weight:800}
+.tc-preview>svg{width:20px;height:20px;color:var(--muted)}
+
+/* keep phones smooth: in the grid and the fan the foil sits still (blend layers are costly);
+   only the card you hold shimmers and moves */
+.tc-grid .tc-holo,.tc-fan .tc-holo,.tc-grid .r-legendary .tc-face,.tc-fan .r-legendary .tc-face,.tc-grid .tc-front .tc-glare,.tc-fan .tc-front .tc-glare{animation:none !important}
+body.tc-holding #cardsBox *{animation-play-state:paused !important}
+
+@media (prefers-reduced-motion:reduce){
+  .tc-holo,.tc-sparkle,.r-legendary .tc-face,.r-rare .tc-front .tc-glare,.tc-rays{animation:none !important}
+  .tc-inner{transition:none}
+  .tc.big.revealing{animation:none}
+}
+
+/* home: your best card on display */
+.tc-showcase{display:flex;align-items:center;gap:14px;width:100%;padding:14px 16px;border-radius:22px;border:2px solid var(--line);background:var(--card);box-shadow:0 4px 0 var(--line);text-align:start;color:var(--text)}
+.tc-showcase.r-epic{border-color:color-mix(in srgb,#8e3fe0 55%,var(--line));box-shadow:0 4px 0 color-mix(in srgb,#8e3fe0 45%,var(--line))}
+.tc-showcase.r-legendary{border-color:#e6b422;box-shadow:0 4px 0 #b8860b;background:linear-gradient(135deg,color-mix(in srgb,#e6b422 10%,var(--card)),var(--card))}
+.tc-showcase.r-rare{border-color:color-mix(in srgb,#2f7df0 50%,var(--line))}
+.tc-showcase-card{flex:none;width:74px;transform:rotate(-6deg)}
+.tc-showcase-card .tc{pointer-events:none}
+.tc-showcase-text{flex:1;display:grid;gap:2px;min-width:0}
+.tc-showcase-text small{color:var(--muted);font-weight:800;font-size:.75rem}
+.tc-showcase-text b{font-size:1.1rem;font-weight:900}
+.tc-showcase-count{font-size:.8rem;font-weight:800;color:var(--muted)}
+.tc-showcase>svg{width:20px;height:20px;color:var(--muted)}
+.row-emoji{font-size:1.15rem;width:24px;text-align:center}
+
+/* home deck row: your top three as small trading cards (art on top, name strip inside) */
+.deck{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.deck-card{--f:#aeb6bf;--fd:#7d8690;--strip:#5b6673;position:relative;display:flex;flex-direction:column;padding:4px;border:0;border-radius:16px;background:var(--f);box-shadow:0 4px 0 var(--fd);color:#fff;text-align:center;overflow:hidden;transition:transform 110ms var(--ease-out),box-shadow 110ms var(--ease-out)}
+.deck-card:active{transform:translateY(4px);box-shadow:0 0 0 var(--fd)}
+.deck-art-box{position:relative;display:grid;place-items:center;aspect-ratio:4/3;border-radius:12px 12px 4px 4px;overflow:hidden;background:#fbf3df}
+.deck-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.deck-art{font-size:30px;line-height:1}
+.deck-label{display:grid;gap:1px;padding:6px 4px 5px;margin-top:4px;border-radius:4px 4px 12px 12px;background:var(--strip)}
+.deck-label b{font-size:.76rem;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.deck-label small{font-size:.6rem;font-weight:800;opacity:.85;letter-spacing:.02em}
+.deck-card.r-rare{--f:#4b95f5;--fd:#1a5fd0;--strip:#1d4f9e}
+.deck-card.r-epic{--f:#a45cf0;--fd:#5a14a8;--strip:#4b1890}
+.deck-card.r-legendary{--f:linear-gradient(135deg,#fff1a8,#e6b422 40%,#ffe27a 60%,#b8860b);--fd:#946c08;--strip:#6b4c05;background:var(--f)}
+.deck-card.r-epic::after,.deck-card.r-legendary::after{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 35%,rgb(255 255 255 / .45) 48%,transparent 60%);background-size:260% 100%;animation:tc-sweep 4.5s ease-in-out infinite;pointer-events:none}
+.deck-card.empty{--f:var(--card-2);--fd:var(--line);--strip:var(--card);color:var(--muted);border:2px dashed var(--line)}
+.deck-card.empty .deck-art-box{background:var(--card)}
+.deck-card.empty .deck-art{font-size:22px;color:var(--muted)}
+@media (prefers-reduced-motion:reduce){.deck-card::after{animation:none}}
+
+/* card illustrations */
+.tc-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.deck-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.deck-face{isolation:isolate}
+.deck-face .deck-gem{z-index:2}
+/* a category of achievements (more categories can follow: league, court…) */
+.tc-cat{display:flex;align-items:center;gap:8px;margin:0 2px 10px}
+.tc-cat span{display:grid;place-items:center;width:30px;height:30px;border-radius:10px;background:#8e44ad;color:#fff}
+.tc-cat span svg{width:18px;height:18px;stroke-width:2.4}
+.tc-cat b{font-size:1rem;font-weight:900}
+.tc-cat small{margin-inline-start:auto;font-weight:900;color:var(--muted)}
+
+/* home: the top three as miniature trading cards */
+.deck-cards{gap:12px;padding:0 4px}
+.deck-mini{display:block;padding:0;border:0;background:none;transition:transform 140ms var(--ease-out)}
+.deck-mini:active{transform:scale(.95)}
+.deck-mini .tc{pointer-events:none}
+.deck-mini .tc-holo,.deck-mini .r-legendary .tc-face,.deck-mini .tc-front .tc-glare{animation:none !important}
+.deck-mini:nth-child(1){transform:rotate(-2deg)}.deck-mini:nth-child(3){transform:rotate(2deg)}
+.deck-mini:nth-child(2){transform:translateY(-4px)}
+
+/* locked cards: "who's that card?" — the art as a silhouette, name hidden, how to unlock */
+.tc-mystery{display:flex;flex-direction:column;gap:2.4cqi;align-items:stretch;justify-content:flex-start;text-align:start}
+.tc-mystery::before{background:linear-gradient(180deg,#2a1442,#1a0c2c)}
+.tc-mystery>*{position:relative;z-index:1}
+.tc-mystery .tc-top{color:#cdb8ea}
+.tc-mystery .tc-top b{letter-spacing:.1em;opacity:.8}
+.tc-mystery .tc-top span{color:#bfa6e0}
+.tc-silhouette{background:radial-gradient(circle at 50% 45%,#5b2a86,#2a1442 75%);box-shadow:inset 0 0 0 1cqi rgb(255 255 255 / .12),inset 0 1.5cqi 4cqi rgb(0 0 0 / .4)}
+.tc-silhouette .tc-img,.tc-silhouette .tc-emoji{filter:brightness(0) saturate(0);opacity:.6;mix-blend-mode:multiply}
+.tc-silhouette .tc-img{mix-blend-mode:normal;opacity:.55}
+.tc-q{position:absolute;inset:0;display:grid;place-items:center;font-size:30cqi;font-weight:900;color:#fff;text-shadow:0 0 6cqi #c995f0,0 0 14cqi #8e44ad;animation:tc-q 2.6s ease-in-out infinite}
+@keyframes tc-q{50%{transform:scale(1.08);text-shadow:0 0 9cqi #e2c2ff,0 0 18cqi #a66bd3}}
+.tc-how{flex:1;display:flex;align-items:center;gap:2.4cqi;margin:0 3.4cqi;padding:2.6cqi 3cqi;border-radius:2.4cqi;background:rgb(255 255 255 / .07);border:.6cqi dashed rgb(255 255 255 / .18);color:#efe4ff}
+.tc-how svg{flex:none;width:7cqi;height:7cqi;stroke-width:2.6;color:#f3c623}
+.tc-how b{font-size:5.4cqi;font-weight:900;line-height:1.45}
+.tc-mystery .tc-foot{color:#b9a3d6}
+.tc.locked .tc-mystery{filter:none}
+.tc-grid .tc-q,.deck-mini .tc-q{animation:none}
+@media (prefers-reduced-motion:reduce){.tc-q{animation:none}}
+
+/* centred card text */
+.tc-text{align-items:center;justify-content:center;text-align:center}
+.tc-how{flex-direction:column;justify-content:center;text-align:center;gap:1.6cqi}
+/* locked art: a dark, blurred hint of the real picture instead of a solid black box */
+.tc-silhouette .tc-img{filter:blur(2.2cqi) brightness(.42) saturate(.7);opacity:1;transform:scale(1.08)}
+.tc-silhouette .tc-emoji{filter:blur(1.5cqi) brightness(.5);opacity:.7}
+/* rarity filter: the shared switcher, gold on this page */
+#cardsBox .seg{--seg:#8e44ad;--seg-d:#6c3483}
+#cardsBox .seg .seg-btn{font-size:.72rem;padding:0 2px}

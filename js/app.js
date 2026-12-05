@@ -55,13 +55,49 @@ const state = {
 };
 
 /* ---------------------------------------------------------- avatars */
-const TONES = ['green', 'pink', 'blue', 'orange'];
-const initial = name => [...(name || '؟').trim()][0] || '؟';
-function avatarHtml(name, id, size = 44, extra = '') {
-  const tone = TONES[Math.abs(Number(id) || 0) % TONES.length];
-  const style = size ? ` style="--s:${size}px"` : '';
-  return `<span class="avatar t-${tone} ${extra}"${style} aria-hidden="true">${e(initial(name))}</span>`;
+/* Every person has one colour, used for their avatar everywhere and in the جق‌شمار calendar.
+   Assigned in member order (by id) from 8 distinct colours, so in a crew of up to 8 nobody shares. */
+const PERSON_COLORS = ['#a66bd3', '#1cb0f6', '#58cc02', '#ff9600', '#ff86d0', '#2ec5b6', '#e6b422', '#ff4b4b'];
+function personColor(id) {
+  const ids = MEMBERS.map(m => Number(m.id)).sort((a, b) => a - b);
+  const k = ids.indexOf(Number(id));
+  return PERSON_COLORS[(k >= 0 ? k : Math.abs(Number(id) || 0)) % PERSON_COLORS.length];
 }
+const initial = name => [...(name || '؟').trim()][0] || '؟';
+/* Profile photos: fetched once per version (they need the auth header), kept as blob URLs, and put
+   on every avatar of that person. Until it arrives the coloured initial shows. */
+const photoUrls = {};          // "id:version" -> blob URL
+const photoLoading = new Set();
+function avatarHtml(name, id, size = 44, extra = '') {
+  const v = memberById(id)?.photo, key = v ? `${Number(id)}:${v}` : '';
+  const url = key && photoUrls[key];
+  const style = ` style="--a:${personColor(id)};${size ? `--s:${size}px;` : ''}${url ? `background-image:url(${url});` : ''}"`;
+  return `<span class="avatar ${extra} ${url ? 'has-photo' : ''}"${style} ${key && !url ? `data-photo="${key}"` : ''} aria-hidden="true">${e(initial(name))}</span>`;
+}
+async function loadAvatarPhotos(root = document) {
+  for (const el of root.querySelectorAll('.avatar[data-photo]')) {
+    const key = el.dataset.photo;
+    if (photoUrls[key]) { showPhoto(key); continue; }
+    if (photoLoading.has(key)) continue;
+    photoLoading.add(key);
+    const [id, v] = key.split(':');
+    try {
+      const res = await fetch(`${API_BASE}/api/avatar/${id}?v=${v}`, { headers: authHeaders() });
+      if (res.ok) { photoUrls[key] = URL.createObjectURL(await res.blob()); showPhoto(key); }
+    } catch (_) { /* the initial stays */ }
+    photoLoading.delete(key);
+  }
+}
+function showPhoto(key) {
+  document.querySelectorAll(`.avatar[data-photo="${key}"]`).forEach(el => {
+    el.style.backgroundImage = `url(${photoUrls[key]})`;
+    el.classList.add('has-photo');
+    el.removeAttribute('data-photo');
+  });
+}
+// avatars are drawn by many screens (league, fap, cards…): pick up new ones wherever they appear
+new MutationObserver(() => { if (document.querySelector('.avatar[data-photo]')) loadAvatarPhotos(); if (document.querySelector('.seg[data-seg]')) animateSegs(); })
+  .observe(document.documentElement, { childList: true, subtree: true });
 const memberById = id => MEMBERS.find(m => m.id === Number(id)) || null;
 const nameOf = (id, fallback) => memberById(id)?.name || fallback || 'عضو پیشین';
 const sortedByFinal = () => [...MEMBERS].sort((a, b) => (b.final - a.final) || a.name.localeCompare(b.name, 'fa'));
@@ -177,7 +213,9 @@ async function loadSnapshot(keepMode) {
 async function refresh() {
   await loadAll();
   render();
-  if (window.loadLeague) { await window.loadLeague(); if (state.screen === 'league') window.renderLeague?.(); else window.renderHomeLeague?.(); }
+  if (window.loadLeague) { await window.loadLeague(); if (state.screen === 'league') { window.renderLeague?.(); window.loadLeagueFeed?.(); } else window.renderHomeLeague?.(); }
+  // the fap tab's live state also drives the red dot on its tab and the banner on home
+  if (window.loadFap) { const changed = await window.loadFap(); if (changed && state.screen === 'fap') window.renderFap?.(); else if (changed && state.screen === 'cards') window.renderCards?.(); else if (changed && (state.screen === 'home' || state.screen === 'news')) render(); }
 }
 
 function renderStatus() {
@@ -193,9 +231,9 @@ function renderStatus() {
 }
 
 /* ---------------------------------------------------------- navigation */
-const TITLES = { home: 'خانه', cases: 'پرونده‌ها', league: 'لیگ', me: 'من', rankings: 'رتبه‌بندی', news: 'خبرها' };
-const TABS = ['home', 'cases', 'league', 'me'];
-const PARENT = { rankings: 'home', news: 'home' };   // pushed pages, opened from home
+const TITLES = { home: 'خانه', cases: 'پرونده‌ها', league: 'لیگ', fap: 'جق‌شمار', me: 'من', rankings: 'رتبه‌بندی', news: 'خبرها', cards: 'دستاوردها' };
+const TABS = ['home', 'cases', 'league', 'fap', 'me'];
+const PARENT = { rankings: 'home', news: 'home', cards: 'home' };   // pushed pages, opened from home
 const scrollMemory = {};
 let pendingScreen = null, sheetPopping = false;   // sheetPopping: a back() for the sheet is already on its way
 function popSheetEntry() { if (!sheetPopping) { sheetPopping = true; history.back(); } }
@@ -212,10 +250,16 @@ function showScreen(name, opts = {}) {
   }
   if (!opts.fromHistory) {
     if (history.state?.sheet) { pendingScreen = next; popSheetEntry(); return; }   // popstate closes the sheet, then comes back here
+    // a page opened from a tab other than home (cards, from جق‌شمار) sits one entry above that tab;
+    // leaving it for anywhere else first steps back onto the tab
+    if (history.state?.child && next !== PARENT[prev]) { pendingScreen = next; history.back(); return; }
+    if (PARENT[next] && PARENT[next] !== 'home' && PARENT[next] === prev) { history.pushState({ screen: next, child: 1 }, ''); }
+    else {
     const atRoot = (history.state?.screen || 'home') === 'home';
     if (next === 'home') { if (!atRoot) { history.back(); return; } }
     else if (atRoot) history.pushState({ screen: next }, '');
     else history.replaceState({ screen: next }, '');
+    }
   }
   scrollMemory[prev] = window.scrollY;
   state.screen = next;
@@ -224,6 +268,8 @@ function showScreen(name, opts = {}) {
   enterScreen(screenDirection(prev, next));
   syncBackButton();
   if (state.screen === 'league' && window.onLeagueShow) window.onLeagueShow();
+  if (state.screen === 'fap' && window.onFapShow) window.onFapShow();
+  if (state.screen === 'cards' && window.onCardsShow) window.onCardsShow();
 }
 
 function screenDirection(prev, next) {
@@ -264,15 +310,52 @@ addEventListener('popstate', ev => {
 
 function render() {
   renderStatus();
-  const views = { home: homeView, cases: casesView, league: () => '<div id="leagueBox"></div>', me: meView, rankings: rankingsView, news: newsView };
+  const views = { home: homeView, cases: casesView, league: () => '<div id="leagueBox"></div>', fap: () => '<div id="fapBox"></div>', cards: () => '<div id="cardsBox"></div>', me: meView, rankings: rankingsView, news: newsView };
   $('#content').innerHTML = state.mode === 'loading' ? skeletonView() : views[state.screen]();
-  const navName = { rankings: 'home', news: 'home' }[state.screen] || state.screen;
+  const navName = { rankings: 'home', news: 'home', cards: 'home' }[state.screen] || state.screen;
   $$('.nav-btn').forEach(b => b.toggleAttribute('aria-current', b.dataset.screen === navName));
   $('#caseBadge').hidden = !pendingCases().length;
   document.title = `${TITLES[state.screen]}، عزیزم`;
   if (state.screen === 'home') window.renderHomeLeague?.();
   if (state.screen === 'league') window.renderLeague?.();
+  if (state.screen === 'fap') window.renderFap?.();
+  if (state.screen === 'cards') window.renderCards?.();
   startCountdowns();
+  watchNewsRain();
+}
+
+/* ---------------------------------------------------------- reaction rain */
+/* A post that got «به کیرم» (🍆), «تافهههه» (🗿) or «حلال اولسون» (📿) rains that emoji the first
+   time each person actually has it in front of their eyes: most of the post on screen. Once per
+   post and reaction per phone; whoever gave the reaction already saw their own rain. */
+const RAIN_KEY = 'azizam-rain-seen';
+function rainSeen() { try { return JSON.parse(localStorage.getItem(RAIN_KEY) || '{}'); } catch (_) { return {}; } }
+function markRainSeen(newsId, key) {
+  const seen = rainSeen();
+  seen[newsId + ':' + key] = 1;
+  const keys = Object.keys(seen);
+  if (keys.length > 400) keys.slice(0, keys.length - 400).forEach(k => delete seen[k]);
+  try { localStorage.setItem(RAIN_KEY, JSON.stringify(seen)); } catch (_) { /* ok */ }
+}
+let rainObserver = null;
+function watchNewsRain() {
+  if (!('IntersectionObserver' in window) || state.mode !== 'live') return;
+  rainObserver?.disconnect();
+  rainObserver = new IntersectionObserver(entries => {
+    for (const en of entries) {
+      if (!en.isIntersecting || en.intersectionRatio < 0.6 || sheet().open) continue;
+      const n = state.news.find(x => x.id === Number(en.target.dataset.newsId));
+      if (!n) continue;
+      const seen = rainSeen(), mine = new Set(n.myReactions || []);
+      const due = REACTIONS.filter(r => r.rain && (n.reactions || {})[r.k] && !mine.has(r.k) && !seen[n.id + ':' + r.k]);
+      if (!due.length) continue;
+      due.forEach(r => markRainSeen(n.id, r.k));
+      rainObserver.unobserve(en.target);
+      // a beat after it settles in view, so it lands while they're reading it
+      setTimeout(() => emojiRain(due.map(r => r.rain)), 350);
+    }
+  }, { threshold: [0.6] });
+  $$('[data-news-id]').forEach(el => rainObserver.observe(el));
 }
 
 /* Placeholder shaped like the home screen, so the first paint doesn't jump when data lands. */
@@ -287,6 +370,36 @@ function skeletonView() {
 
 /* ---------------------------------------------------------- shared bits */
 const heading = (title, sub = '', action = '') => `<div class="page-heading">${PARENT[state.screen] ? `<button class="back-btn" data-action="back" aria-label="برگشت">${i('chevron-right')}</button>` : ''}<div class="page-title"><h1>${title}</h1>${sub ? `<p class="muted">${sub}</p>` : ''}</div>${action}</div>`;
+/* A segmented switcher: secondary panels show one at a time instead of stacking up.
+   opts: [[key, label], ...]; attr is the data-* attribute its buttons carry (handled by the caller). */
+/* Built as two copies of the row: the plain one underneath, and a coloured copy on top that is
+   clipped to the active tab. Switching slides the clip (Emil Kowalski's tab technique), so the
+   colour moves as one shape instead of each tab fading on its own. */
+const segPrev = {};
+function segmented(attr, opts, current) {
+  const idx = Math.max(0, opts.findIndex(([k]) => k === current));
+  const row = active => opts.map(([k, label]) => active
+    ? `<span class="seg-btn">${label}</span>`
+    : `<button role="tab" aria-selected="${k === current}" class="seg-btn" ${attr}="${k}">${label}</button>`).join('');
+  return `<div class="seg" data-seg="${attr}" style="--n:${opts.length};--i:${idx}" role="tablist">
+    <div class="seg-row">${row(false)}</div><div class="seg-row seg-active" aria-hidden="true">${row(true)}</div></div>`;
+}
+/* After a re-render, start the clip at the old tab and let it slide to the new one. */
+function animateSegs() {
+  document.querySelectorAll('.seg[data-seg]').forEach(el => {
+    const key = el.dataset.seg, now = el.style.getPropertyValue('--i');
+    const before = segPrev[key];
+    segPrev[key] = now;
+    if (before === undefined || before === now || el.dataset.animated === now || reduceMotion()) return;
+    el.dataset.animated = now;
+    const layer = el.querySelector('.seg-active');
+    el.style.setProperty('--i', before);
+    layer.style.transition = 'none';
+    layer.getBoundingClientRect();          // commit the old position before animating
+    layer.style.transition = '';
+    el.style.setProperty('--i', now);
+  });
+}
 const empty = (icon, title, text, action = '') => `<div class="empty">${i(icon)}<h3>${title}</h3><p>${text}</p>${action}</div>`;
 const person = (m, sub) => `<div class="person">${avatarHtml(m?.name, m?.id)}<div class="person-text"><strong>${e(m?.name || 'عضو پیشین')}</strong>${sub ? `<small>${sub}</small>` : ''}</div></div>`;
 const pendingCases = () => state.cases.filter(c => c.target_id !== ME_ID && !c.my_vote);
@@ -314,14 +427,14 @@ function ballot(c, featured = false) {
   return `<article class="ballot ${featured ? 'featured' : ''}" data-voted="${voted || ''}">
     <div class="ballot-top"><span class="case-ref">${c.appeal_of ? `${i('refresh-cw')}تجدیدنظر پرونده‌ی ${toFa(c.appeal_of)}` : `پرونده‌ی ${toFa(c.id)}`}</span><span class="badge ${voted ? 'green' : ''}">${voted ? i('check') + 'رأی‌ات ثبت شده' : own ? 'درباره‌ی توست' : 'منتظر رأی تو'}</span></div>
     ${person(target, `${c.appeal_of ? 'درخواست از' : 'ثبت‌شده توسط'} ${e(c.proposer_name || nameOf(c.proposer_id))}`)}
-    ${c.appeal_of ? `<p class="appeal-question">استرایک پرونده‌ی ${toFa(c.appeal_of)} پاک شود؟ <small>برای پاک شدن، «پاک شود» باید بیشتر باشد.</small></p>` : ''}
-    ${c.reason ? `<p class="case-reason">${e(c.reason)}</p>` : ''}
+    ${c.appeal_of ? appealedCase(c) : ''}
+    ${c.reason ? `<p class="case-reason">${c.appeal_of ? '<small>دلیل تجدیدنظر</small>' : ''}${e(c.reason)}</p>` : ''}
     ${own ? `<div class="note blue">این ${c.appeal_of ? 'تجدیدنظر' : 'پرونده'} درباره‌ی توست؛ نمی‌توانی رأی بدهی.</div>` : `<div class="vote-options">
       ${['strike', 'clear'].map(ch => `<button class="vote-button" data-choice="${ch}" aria-pressed="${voted === ch}" data-action="vote" data-case="${c.id}" ${left ? '' : 'disabled'}>
         <span><i class="vote-ic">${i(voted === ch ? 'check' : labels[ch][1])}</i>${labels[ch][0]}</span><b>${toFa(ch === 'strike' ? c.strikes : c.clears)}</b></button>`).join('')}
     </div>`}
-    <div class="vote-progress" role="img" aria-label="${toFa(c.strikes)} ${labels.strike[0]}، ${toFa(c.clears)} ${labels.clear[0]}"><span style="width:${total ? c.strikes / total * 100 : 0}%"></span></div>
-    <div class="ballot-footer"><span>${i('users')}${toFa(total)} رأی</span><span class="timer">${i('clock-3')}<span data-closes="${e(c.closes_at)}">${left ? clock(left) : 'تمام شد'}</span></span></div>
+    <div class="vote-progress ${total ? '' : 'empty'}" role="img" aria-label="${toFa(c.strikes)} ${labels.strike[0]}، ${toFa(c.clears)} ${labels.clear[0]}"><span style="width:${total ? c.strikes / total * 100 : 0}%"></span></div>
+    <div class="ballot-footer"><span>${i('users')}${total ? `${toFa(total)} نفر رأی داده` : 'هنوز کسی رأی نداده'}</span><span class="timer">${i('clock-3')}<span data-closes="${e(c.closes_at)}">${left ? clock(left) : 'تمام شد'}</span></span></div>
     ${canClose ? `<button class="btn soft wide" data-action="close-case" data-case="${c.id}">${i('check-check')}اعلام نتیجه</button>` : ''}
     ${voted && left ? `<p class="form-hint">${i('check-check')}تا پایان زمان می‌توانی رأیت را عوض کنی.</p>` : ''}
   </article>`;
@@ -333,13 +446,12 @@ function homeView() {
   const featured = pend[0];
   const others = state.cases.filter(c => c.id !== featured?.id);
   const title = pend.length ? `${toFa(pend.length)} پرونده منتظر رأی توست` : state.cases.length ? 'همه‌ی رأی‌هایت ثبت شده' : 'امروز همه آدم خوبی بودن';
-  const top = sortedByFinal().slice(0, 3);
   const news = state.news[0];
   const todo = [];
   if (featured) todo.push(ballot(featured, true));
   todo.push('<div id="homeLeague" class="home-league"></div>');
-  if (!featured) todo.push(`<div class="todo-row calm"><span class="todo-ico green">${i('check-check')}</span><span class="todo-text"><strong>پرونده‌ای برای رأی نداری</strong><small>${state.cases.length ? `${toFa(state.cases.length)} پرونده‌ی باز دیگر هست` : 'دادگاه امروز آرام است'}</small></span></div>`);
-  return `<section class="me-card ${pend.length ? 'is-pending' : ''}">
+  if (!featured) todo.push(`<${state.cases.length ? 'button data-go="cases"' : 'div'} class="todo-row calm"><span class="todo-ico green">${i('check-check')}</span><span class="todo-text"><strong>پرونده‌ای برای رأی نداری</strong><small>${state.cases.length ? `${toFa(state.cases.length)} پرونده‌ی باز دیگه هست` : 'دادگاه امروز آرام است'}</small></span>${state.cases.length ? i('chevron-left') : ''}</${state.cases.length ? 'button' : 'div'}>`);
+  return `${window.fapHomeBanner?.() || ''}<section class="me-card ${pend.length ? 'is-pending' : ''}">
       <div class="me-top">${avatarHtml(me?.name || tgUser?.first_name, me?.id || ME_ID, 64, 'lg')}<div class="me-hello"><p class="greeting">${me ? `سلام ${e(me.name)}` : tgUser ? `سلام ${e(tgUser.first_name)}` : 'سلام!'}</p><h1>${title}</h1></div></div>
       ${me ? `<button class="me-stats" data-go="me" aria-label="امتیازهای من"><span><b>${signed(s.final)}</b><small>امتیاز</small></span><span><b>${toFa(rankOf(me.id))}</b><small>رتبه</small></span><span><b>${toFa(s.strikesLeft)}</b><small>استرایک</small></span></button>`
         : state.mode === 'live' ? `<button class="btn on-card wide" data-action="register">${i('plus')}عضویت در برادری</button>`
@@ -349,7 +461,7 @@ function homeView() {
       ${pushPrompt()}
       <section><div class="section-heading"><h2>امروز</h2>${state.cases.length ? `<button class="link-btn" data-go="cases">همه‌ی پرونده‌ها ${i('chevron-left')}</button>` : ''}</div>
         <div class="todo">${todo.join('')}</div>
-        ${others.length ? `<div class="surface compact-list">${others.slice(0, 3).map(c => `<button class="compact-row" data-go="cases">${person(memberById(c.target_id) || { id: c.target_id, name: c.target_name }, c.target_id === ME_ID ? 'درباره‌ی توست' : c.my_vote ? 'رأی‌ات ثبت شده' : 'منتظر رأی تو')}<span class="muted small">دیدن</span>${i('chevron-left')}</button>`).join('')}</div>` : ''}
+        ${featured && others.length ? `<div class="surface compact-list">${others.slice(0, 2).map(c => `<button class="compact-row" data-go="cases">${person(memberById(c.target_id) || { id: c.target_id, name: c.target_name }, c.target_id === ME_ID ? 'درباره‌ی توست' : c.my_vote ? 'رأی‌ات ثبت شده' : 'منتظر رأی تو')}<span class="muted small">دیدن</span>${i('chevron-left')}</button>`).join('')}</div>` : ''}
       </section>
       <nav class="quick" aria-label="کارهای سریع">
       <button class="qa red" data-action="new-case"><span>${i('scale')}</span>پرونده</button>
@@ -357,12 +469,12 @@ function homeView() {
       <button class="qa blue" data-action="write-news"><span>${i('newspaper')}</span>خبر</button>
       <button class="qa orange" data-go="league"><span>${i('flame')}</span>لیگ</button>
     </nav>
+      ${window.cardDeck?.() || ''}
       <section><div class="section-heading"><h2>خبر تازه</h2><button class="link-btn" data-go="news">همه ${i('chevron-left')}</button></div>
-        ${news ? `<button class="news-peek" data-go="news">${avatarHtml(news.author_name, news.author_id, 38)}<span><small>${e(news.author_name || 'ناشناس')}، ${fmtDate(news.created_at)}</small><strong>${e(news.content.length > 120 ? news.content.slice(0, 120) + '…' : news.content)}</strong>${reactSummary(news) ? `<em class="peek-reacts">${reactSummary(news)}</em>` : ''}</span></button>`
+        ${news ? `<button class="news-peek" data-go="news" data-news-id="${news.id}">${avatarHtml(news.author_name, news.author_id, 38)}<span><small>${e(news.author_name || 'ناشناس')}، ${fmtDate(news.created_at)}</small><strong>${e(news.content.length > 120 ? news.content.slice(0, 120) + '…' : news.content)}</strong>${reactSummary(news) ? `<em class="peek-reacts">${reactSummary(news)}</em>` : ''}</span></button>`
           : `<div class="todo-row calm"><span class="todo-text"><strong>هنوز خبری نیست</strong></span><button class="link-btn" data-action="write-news">نوشتن خبر</button></div>`}
       </section>
-      ${top.length ? `<section><div class="section-heading"><h2>بالای جدول</h2><button class="link-btn" data-go="rankings">رتبه‌بندی ${i('chevron-left')}</button></div>
-        <div class="top3">${top.map((m, k) => `<button class="top3-card t${k + 1}" data-action="member" data-id="${m.id}">${k === 0 ? `<span class="top3-crown">${i('crown')}</span>` : ''}${avatarHtml(m.name, m.id, 58, 'lg')}<i class="medal m${k + 1}">${toFa(k + 1)}</i><strong>${e(m.name)}</strong><span class="points">${signed(m.final)}</span></button>`).join('')}</div></section>` : ''}
+
     </div>`;
 }
 
@@ -381,6 +493,18 @@ function casesView() {
       <div class="button-row"><button class="btn soft" data-action="admin-unstrike">حذف یک استرایک</button><button class="btn danger" data-action="admin-clear">پاک کردن همه</button></div></details>` : ''}`;
 }
 
+/* The case an appeal is about, quoted inside the appeal's ballot so voters know which strike it is. */
+function appealedCase(c) {
+  const o = c.original || [...state.history, ...state.cases].find(x => x.id === c.appeal_of) || { id: c.appeal_of };
+  const tally = (o.strikes || o.clears) ? `${toFa(o.strikes || 0)} استرایک، ${toFa(o.clears || 0)} بخشش` : '';
+  return `<div class="appealed-case">
+    <div class="appealed-head">${i('scale')}<span>پرونده‌ی ${toFa(o.id)}${o.closes_at ? `، ${fmtDate(o.closes_at)}` : ''}</span>${tally ? `<em>${tally}</em>` : ''}</div>
+    ${o.reason ? `<p>«${e(o.reason)}»</p>` : ''}
+    ${o.proposer_name ? `<small>شاکی: ${e(o.proposer_name)} — نتیجه: یک استرایک برای ${e(c.target_name || nameOf(c.target_id))}</small>` : ''}
+    <strong class="appeal-ask">این استرایک پاک شود؟</strong>
+    <small class="appeal-rule">«پاک شود» باید بیشتر از «بماند» باشد؛ مساوی یعنی استرایک می‌ماند.</small>
+  </div>`;
+}
 function historyCard(c) {
   const labels = CHOICES[c.appeal_of ? 'appeal' : 'case'];
   const result = c.appeal_of
@@ -390,13 +514,15 @@ function historyCard(c) {
   const appeal = !c.appeal_of && [...state.cases, ...state.history].find(x => x.appeal_of === c.id);
   const appealLine = appeal
     ? `<p class="appeal-status">${i('refresh-cw')}${appeal.status === 'open' ? 'تجدیدنظر در حال رأی‌گیری است' : appeal.winner === 'clear' ? 'با تجدیدنظر، این استرایک پاک شد' : 'تجدیدنظر شد؛ استرایک ماند'}</p>`
+    : c.winner === 'strike' && !c.appeal_of && c.strike_live === false
+      ? `<p class="appeal-status">${i('check')}این استرایک بعداً پاک شده</p>`
     : c.winner === 'strike' && !c.appeal_of && state.mode === 'live'
       ? `<button class="btn soft wide appeal-btn" data-action="appeal" data-case="${c.id}">${i('refresh-cw')}درخواست تجدیدنظر</button>` : '';
   return `<article class="history-card ${c.appeal_of ? 'is-appeal' : ''}">
     <div class="history-meta"><span>${c.appeal_of ? `تجدیدنظر پرونده‌ی ${toFa(c.appeal_of)}` : `پرونده‌ی ${toFa(c.id)}`}</span><span>${fmtDate(c.closes_at)}</span></div>
     ${person(memberById(c.target_id) || { id: c.target_id, name: c.target_name }, `${c.appeal_of ? 'درخواست از' : 'ثبت‌شده توسط'} ${e(c.proposer_name || '')}`)}
     ${c.reason ? `<p class="case-reason">${e(c.reason)}</p>` : ''}
-    <div class="history-result"><span class="badge ${result[0]}">${i(result[1])}${result[2]}</span><span>${toFa(c.strikes)} / ${toFa(c.clears)} رأی</span>${c.my_vote ? `<span class="muted small">رأی تو: ${labels[c.my_vote]?.[0] || ''}</span>` : ''}</div>
+    <div class="history-result"><span class="badge ${result[0]}">${i(result[1])}${result[2]}</span>${c.strikes + c.clears ? `<span class="tally">${toFa(c.strikes)} ${labels.strike[0]}، ${toFa(c.clears)} ${labels.clear[0]}</span>` : ''}${c.my_vote ? `<span class="muted small">رأی تو: ${labels[c.my_vote]?.[0] || ''}</span>` : ''}</div>
     ${appealLine}
   </article>`;
 }
@@ -425,16 +551,17 @@ function meView() {
   return `${heading('پروفایل من')}
   <div class="stack">
     <section class="identity">
-      <div class="identity-top">${avatarHtml(me.name, me.id, 76, 'lg')}<div><h2>${e(me.name)}</h2><p class="muted">${me.username ? `<bdi>@${e(me.username)}</bdi>` : 'عضو برادری'}</p></div></div>
+      <div class="identity-top"><button class="avatar-edit" data-action="photo" aria-label="عکس پروفایل">${avatarHtml(me.name, me.id, 76, 'lg')}<span class="avatar-cam">${i('camera')}</span></button><div><h2>${e(me.name)}</h2><p class="muted">${me.username ? `<bdi>@${e(me.username)}</bdi>` : 'عضو برادری'}</p></div></div>
       <div class="identity-details"><div class="k-yellow"><strong>${signed(s.final)}</strong><small>امتیاز</small></div><div class="k-blue"><strong>${toFa(rank)}</strong><small>رتبه</small></div><div class="k-red"><strong>${toFa(s.strikesLeft)}</strong><small>استرایک</small></div></div>
       <button class="settings-row ability-row" data-action="edit-ability"><span><small>توانایی شخصی</small><strong>${e(me.ability || 'یک ویژگی برای خودت بنویس')}</strong></span>${i('chevron-left')}</button>
     </section>
-    <section class="surface">
-      <div class="section-heading"><h2>امتیازهای مثبت</h2><strong class="reward-total">${signed(s.plus)}</strong></div>
-      <div class="plus-row"><span><b>${toFa(s.warns)}</b><small>اخطار (${toFa(s.warnsLeft)} مانده)</small></span><span><b>${toFa(s.strikes)}</b><small>استرایک (${toFa(s.strikesLeft)} مانده)</small></span></div>
-      <p class="form-help">${s.strikesLeft ? `${toFa(toNext)} امتیاز مثبت دیگر تا پاک شدن یک استرایک.` : 'استرایکی نداری 🎉'} هر ۵ امتیاز مثبت یک استرایک، و بعد هر ۳ تا یک اخطار را پاک می‌کند.</p>
+    <section>
+      ${segmented('data-me-panel', [['stats', 'آمار'], ['plus', `امتیاز مثبت ${signed(s.plus)}`]], state.mePanel || 'stats')}
+      ${(state.mePanel || 'stats') === 'plus' ? `<div class="surface">
+        <div class="plus-row"><span><b>${toFa(s.warns)}</b><small>اخطار (${toFa(s.warnsLeft)} مانده)</small></span><span><b>${toFa(s.strikes)}</b><small>استرایک (${toFa(s.strikesLeft)} مانده)</small></span></div>
+        <p class="form-help">${s.strikesLeft ? `${toFa(toNext)} امتیاز مثبت دیگه تا پاک شدن یه استرایک.` : 'استرایکی نداری 🎉'}</p>
+      </div>` : statBars(me)}
     </section>
-    <section><div class="section-heading"><h2>آمار</h2><span class="muted small">از ۱۰۰، نظر اعضا</span></div>${statBars(me)}</section>
     ${settingsList()}
   </div>`;
 }
@@ -459,16 +586,20 @@ function statBars(m) {
 }
 
 function settingsList() {
-  return `<section class="surface grouped settings">
+  return `<div class="settings-group"><p class="group-label">برادری</p>
+  <section class="surface grouped settings">
     <button class="settings-row" data-go="rankings">${i('trophy')}<span>رتبه‌بندی</span>${i('chevron-left')}</button>
-    <button class="settings-row" data-go="news">${i('newspaper')}<span>خبرها</span>${i('chevron-left')}</button>
+    <button class="settings-row" data-go="cards">${i('layers')}<span>دستاوردها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="history">${i('clock-3')}<span>تاریخچه‌ی پرونده‌ها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="rules">${i('shield-check')}<span>قانون دادگاه و امتیازها</span>${i('chevron-left')}</button>
+  </section></div>
+  <div class="settings-group"><p class="group-label">تنظیمات</p>
+  <section class="surface grouped settings">
     <button class="settings-row" data-action="theme">${i(theme() === 'dark' ? 'sun' : 'moon')}<span>${theme() === 'dark' ? 'حالت روشن' : 'حالت تیره'}</span>${i('chevron-left')}</button>
     ${pushRow()}
     ${STANDALONE ? '' : `<button class="settings-row" data-action="install">${i('arrow-down-to-line')}<span>نصب روی صفحه‌ی گوشی</span>${i('chevron-left')}</button>`}
     ${appSession ? `<button class="settings-row" data-action="logout">${i('log-out')}<span>خروج از حساب در این گوشی</span>${i('chevron-left')}</button>` : ''}
-  </section>`;
+  </section></div>`;
 }
 
 /* ---------------------------------------------------------- rankings & news */
@@ -482,9 +613,12 @@ function rankingsView() {
     ${rows.map((m, k) => `<button class="rank-row ${m.id === ME_ID ? 'is-me' : ''}" data-action="member" data-id="${m.id}"><span class="rank">${k < 3 ? `<i class="medal m${k + 1}">${toFa(k + 1)}</i>` : toFa(k + 1)}</span>${person(m, m.id === ME_ID ? 'تو' : m.ability ? e(m.ability) : m.username ? `<bdi>@${e(m.username)}</bdi>` : 'عضو برادری')}<strong class="rank-number">${signed(m.final)}</strong><span class="strike-number">${toFa(summarize(m).strikesLeft)}</span></button>`).join('')}</div>`;
 }
 
+// rain: the emoji that falls over the screen when someone gives it, and for everyone else the
+// first time that post is in front of their eyes (see newsRain)
 const REACTIONS = [
-  { k: 'fire', e: '🔥' }, { k: 'laugh', e: '😂' }, { k: 'heart', e: '❤️' },
-  { k: 'clap', e: '👏' }, { k: 'skull', e: '💀' }, { k: 'lame', t: 'تافهههه' }, { k: 'halal', t: 'حلال اولسون' },
+  { k: 'fire', e: '🔥' }, { k: 'laugh', e: '😂' }, { k: 'heart', e: '❤️' }, { k: 'like', e: '👍' }, { k: 'dislike', e: '👎' },
+  { k: 'clap', e: '👏' }, { k: 'skull', e: '💀' },
+  { k: 'lame', t: 'تافهههه', rain: '🗿' }, { k: 'halal', t: 'حلال اولسون', rain: '📿' }, { k: 'dgaf', t: 'به کیرم', rain: '🍆' },
 ];
 const reactLabel = r => r.t ? `<span class="react-word">${r.t}</span>` : `<span class="react-emoji">${r.e}</span>`;
 function reactBar(n) {
@@ -498,8 +632,11 @@ function reactBar(n) {
 const reactSummary = n => REACTIONS.filter(r => (n.reactions || {})[r.k]).slice(0, 3).map(r => `<span>${r.e || r.t} ${toFa(n.reactions[r.k])}</span>`).join('');
 
 function newsView() {
+  // posts and the crew's جق‌شمار announcements (jars, cards, finishes), newest first
+  const posts = state.news.map(n => ({ at: n.created_at, html: `<article class="news-item" data-news-id="${n.id}">${person({ id: n.author_id, name: n.author_name || 'ناشناس' }, fmtDateTime(n.created_at))}<p class="news-body">${e(n.content)}</p>${reactBar(n)}</article>` }));
+  const feed = posts.concat(window.fapAnnouncements?.() || []).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   return `${heading('خبرها', '', state.mode === 'live' ? `<button class="btn primary" data-action="write-news">${i('plus')}نوشتن</button>` : '')}
-    ${state.news.length ? `<div class="news-feed">${state.news.map(n => `<article class="news-item">${person({ id: n.author_id, name: n.author_name || 'ناشناس' }, fmtDateTime(n.created_at))}<p class="news-body">${e(n.content)}</p>${reactBar(n)}</article>`).join('')}</div>`
+    ${feed.length ? `<div class="news-feed">${feed.map(x => x.html).join('')}</div>`
       : empty('newspaper', 'هنوز خبری نیست', 'قرار بعدی یا خبر تازه‌ای داری؟', state.mode === 'live' ? `<button class="btn primary" data-action="write-news">نوشتن خبر</button>` : '')}
     ${state.plus.feed?.length ? `<section class="plus-feed"><div class="section-heading"><h2>امتیازهای مثبت اخیر</h2></div><div class="surface grouped">${state.plus.feed.slice(0, 10).map(p => `<div class="plus-item">${avatarHtml(p.targetName, p.targetId, 36)}<span><strong>${e(p.targetName || '')}</strong><small>${e(p.giverName || 'ادمین')}${p.reason ? '، «' + e(p.reason) + '»' : ''}</small></span><b>${signed(1)}</b></div>`).join('')}</div></section>` : ''}`;
 }
@@ -674,18 +811,39 @@ async function enablePush() {
   try {
     const reg = await navigator.serviceWorker.ready;
     const key = await fetch(API_BASE + '/api/push/key').then(r => r.json());
-    const sub = await reg.pushManager.getSubscription()
-      || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key.publicKey) });
+    const serverKey = b64ToBytes(key.publicKey);
+    let sub = await reg.pushManager.getSubscription();
+    // A subscription made for an older server key can never receive anything: replace it.
+    const oldKey = sub?.options?.applicationServerKey && new Uint8Array(sub.options.applicationServerKey);
+    if (sub && oldKey && (oldKey.length !== serverKey.length || oldKey.some((b, n) => b !== serverKey[n]))) {
+      await sub.unsubscribe().catch(() => null);
+      sub = null;
+    }
+    sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey });
     const { status } = await post('/api/push/subscribe', { subscription: sub.toJSON() });
     if (status !== 200) throw new Error('not saved');
     pushState = 'on';
     haptic('medium');
-    showToast('اعلان‌ها روشن شد.');
-    post('/api/push/test');
+    render();
+    await testPush();
+    return;
   } catch (_) {
     showToast('اعلان روشن نشد — دوباره امتحان کن.', 'bad');
   }
   render();
+}
+/* Sends one alert to this phone and says whether Apple/Google took it, so "on" means it works. */
+async function testPush() {
+  showToast('یک اعلان آزمایشی فرستادیم…');
+  const { status, body } = await post('/api/push/test');
+  if (status === 200 && body?.sent > 0) showToast('اعلان آزمایشی رفت — باید همین الان روی گوشی بیاید.');
+  // the push service's own answer (e.g. "apple 403 BadJwtToken") so a screenshot says what went wrong
+  else if (status === 200 && body?.failed?.length) showToast(`سرور اپل/گوگل اعلان را قبول نکرد (${String(body.failed[0]).replace(/[<>&"]/g, '').slice(0, 80)}). اعلان را خاموش و دوباره روشن کن.`, 'bad');
+  else if (status === 200) showToast('این گوشی روی سرور ثبت نشده — اعلان را خاموش و دوباره روشن کن.', 'warn');
+  else showToast('اعلان آزمایشی نرفت — اینترنت را چک کن و دوباره بزن.', 'warn');
+}
+function pushOnSheet() {
+  openSheet('اعلان‌ها', 'روی این گوشی روشن است', `<p class="form-help">اگر اعلانی نمی‌آید، یک اعلان آزمایشی بفرست. اگر نیامد، از تنظیمات گوشی اعلان‌های BBH Brotherhood و حالت تمرکز (Focus) را چک کن.</p><div class="button-row"><button class="btn primary" data-action="push-test">فرستادن اعلان آزمایشی</button><button class="btn danger" data-action="push-off-ask">خاموش کن</button></div>`);
 }
 async function disablePush() {
   const sub = await pushSubscription().catch(() => null);
@@ -772,6 +930,57 @@ function memberSheet(id) {
     ${isAdmin && !own ? `<button class="btn danger wide gap" data-action="delete-member" data-id="${m.id}">حذف عضو</button>` : ''}`);
 }
 
+/* ---------------------------------------------------------- profile photo */
+function photoSheet() {
+  const me = state.me, has = !!memberById(me.id)?.photo;
+  openSheet('عکس پروفایل', 'همه‌ی بچه‌ها همین رو کنار اسمت می‌بینن', `
+    <div class="photo-preview">${avatarHtml(me.name, me.id, 120, 'lg')}</div>
+    <div class="button-row"><button class="btn primary" data-action="photo-pick">${i('camera')}${has ? 'عوض کردن عکس' : 'انتخاب عکس'}</button>
+    ${has ? '<button class="btn danger" data-action="photo-remove">حذف عکس</button>' : ''}</div>
+    <p class="form-help">وسط عکس به شکل مربع بریده می‌شه.</p>`);
+}
+function pickProfilePhoto() {
+  let input = document.getElementById('profilePhotoInput');
+  if (!input) {
+    input = document.createElement('input');
+    input.type = 'file'; input.accept = 'image/*'; input.id = 'profilePhotoInput'; input.hidden = true;
+    document.body.appendChild(input);
+    input.addEventListener('change', () => { const f = input.files && input.files[0]; input.value = ''; if (f) uploadProfilePhoto(f); });
+  }
+  input.click();
+}
+/* Centre-crop to a square and shrink to 320px, so the upload is a few dozen KB. */
+function squarePhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const side = Math.min(img.width, img.height), out = 320;
+      const c = document.createElement('canvas');
+      c.width = c.height = out;
+      c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, out, out);
+      c.toBlob(b => (b ? resolve(b) : reject(new Error('encode'))), 'image/jpeg', 0.85);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('not an image')); };
+    img.src = url;
+  });
+}
+async function uploadProfilePhoto(file) {
+  let blob;
+  try { blob = await squarePhoto(file); } catch (_) { showToast('این فایل عکس نیست.', 'bad'); return; }
+  showToast('در حال آپلود عکس…');
+  const res = await fetch(API_BASE + '/api/avatar', { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'image/jpeg' }, body: blob }).catch(() => null);
+  const body = res ? await res.json().catch(() => null) : null;
+  if (!res || res.status !== 200 || !body?.photo) { showToast('عکس ذخیره نشد، دوباره امتحان کن.', 'bad'); return; }
+  const m = memberById(state.me.id);
+  if (m) m.photo = body.photo;
+  photoUrls[`${state.me.id}:${body.photo}`] = URL.createObjectURL(blob);   // show it right away
+  haptic('medium');
+  closeSheet();
+  render();
+  showToast('عکس پروفایلت عوض شد 📸');
+}
+
 function rulesSheet() {
   openSheet('قانون دادگاه و امتیازها', 'همان قانون ربات.', `<ul class="rules-list">
     <li>اخطار ۱ امتیاز منفی، استرایک ۳ امتیاز منفی، امتیاز مثبت ۱ امتیاز.</li>
@@ -837,6 +1046,10 @@ async function act(path, payload, okText, after) {
   return null;
 }
 
+document.addEventListener('click', ev => {
+  const p = ev.target.closest('[data-me-panel]');
+  if (p) { state.mePanel = p.dataset.mePanel; haptic('light'); render(); }
+});
 document.addEventListener('click', async ev => {
   const go = ev.target.closest('[data-go]');
   if (go) { haptic('light'); showScreen(go.dataset.go); return; }
@@ -861,15 +1074,24 @@ document.addEventListener('click', async ev => {
   if (a === 'write-news') newsSheet();
   if (a === 'edit-ability') abilitySheet();
   if (a === 'rules') rulesSheet();
+  if (a === 'photo') requireMember(photoSheet);
+  if (a === 'photo-pick') pickProfilePhoto();
+  if (a === 'photo-remove') {
+    const r = await post('/api/avatar/remove');
+    if (r.status === 200) { const m = memberById(state.me.id); if (m) m.photo = null; closeSheet(); render(); showToast('عکس حذف شد.'); }
+    else showToast('حذف نشد.', 'bad');
+  }
   if (a === 'member') memberSheet(Number(el.dataset.id));
   if (a === 'history') { state.caseView = 'history'; showScreen('cases'); }
   if (a === 'back') history.back();
   if (a === 'appeal') appealSheet(Number(el.dataset.case));
   if (a === 'push-toggle') {
-    if (pushState === 'on') confirmSheet('خاموش کردن اعلان‌ها', 'دیگر خبر پرونده‌ها و خبرهای تازه روی این گوشی نمی‌آید.', 'push-off', '', 'خاموش کن');
+    if (pushState === 'on') pushOnSheet();
     else if (pushState === 'denied') showToast('از تنظیمات گوشی، اعلان‌های این اپ را باز کن.', 'warn');
     else enablePush();
   }
+  if (a === 'push-test') { closeSheet(); testPush(); }
+  if (a === 'push-off-ask') confirmSheet('خاموش کردن اعلان‌ها', 'دیگر خبر پرونده‌ها و خبرهای تازه روی این گوشی نمی‌آید.', 'push-off', '', 'خاموش کن');
   if (a === 'push-off') { closeSheet(); disablePush(); }
   if (a === 'push-dismiss') { try { localStorage.setItem(PUSH_DISMISS_KEY, '1'); } catch (_) { /* ok */ } render(); }
   if (a === 'case-view') { state.caseView = el.dataset.view; render(); }
@@ -892,6 +1114,10 @@ document.addEventListener('click', async ev => {
         chip?.classList.add(key === 'lame' ? 'wobble' : 'popped');
         if (key === 'lame') showToast('تافهههه!', 'warn');
         if (key === 'halal') { showToast('حلال اولسون!'); burst(chip, ['#58cc02', '#ffc800', '#1cb0f6']); }
+        if (key === 'dgaf') showToast('به کیرم!');
+        const r = REACTIONS.find(x => x.k === key);
+        if (r?.rain) { markRainSeen(id, key); emojiRain(r.rain); }
+        else if (r?.e) emojiPop(chip, r.e, 8);
       }
       const { status, body } = await post('/api/news/react', { news_id: id, reaction: key });
       if (status === 200 && body?.ok) { n.reactions = body.reactions; n.myReactions = body.myReactions; }
@@ -1109,9 +1335,24 @@ async function init() {
   await loadAll();
   render();
   $('#content').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
-  const wanted = new URLSearchParams(location.search).get('screen');   // opened from a notification
-  if (wanted) { history.replaceState({ screen: 'home' }, '', location.pathname); if (TITLES[wanted] && wanted !== 'home') showScreen(wanted); }
+  // opened from a notification (?screen=) or a group post's t.me/<bot>?startapp=<screen> button
+  const fromUrl = new URLSearchParams(location.search).get('screen');
+  const wanted = fromUrl || tg?.initDataUnsafe?.start_param;
+  if (fromUrl) history.replaceState({ screen: 'home' }, '', location.pathname);
+  if (wanted && TITLES[wanted] && wanted !== 'home') showScreen(wanted);
   readPushState().then(() => { if (state.screen === 'home' || state.screen === 'me') render(); });
-  setInterval(() => { if (document.visibilityState === 'visible' && state.mode === 'live' && !sheet().open) refresh(); }, 60000);
+  window.loadFap?.().then(() => { if (state.screen === 'home' || state.screen === 'news') render(); });   // live banner, tab dot, news announcements
+  // Live counts: every 15s while a case is open (others' votes show up quickly), otherwise every
+  // minute, and right away when the app comes back from the background (phones pause timers there).
+  let lastRefresh = Date.now();
+  const quietRefresh = () => { lastRefresh = Date.now(); refresh(); };
+  setInterval(() => {
+    if (document.visibilityState !== 'visible' || state.mode !== 'live' || sheet().open) return;
+    const every = window.fapIsLive?.() ? 10000 : state.cases.length ? 15000 : 60000;   // someone going: near-live
+    if (Date.now() - lastRefresh >= every) quietRefresh();
+  }, 5000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && state.mode === 'live' && Date.now() - lastRefresh > 5000) quietRefresh();
+  });
 }
 document.addEventListener('DOMContentLoaded', init);

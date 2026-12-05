@@ -50,6 +50,35 @@ def _has_column(conn, table, column):
     return column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
 
 
+LEGACY_WINDOW_HOURS = 6
+# Every case closed after this has its strike linked by points.case_id (added 3 Dec 2026).
+LINKED_SINCE = "2026-12-04T00:00:00+00:00"
+
+
+def case_strike_id(conn, case):
+    """The points row holding the strike this finished case gave, or None if it is gone
+    (forgiven by a later case, cleared by an admin, or already appealed away).
+
+    Strikes are linked by points.case_id. Ones recorded before linking existed are matched to the
+    unlinked strike written closest to when the case closed, within a few hours."""
+    if case["winner"] != "strike":
+        return None
+    if _has_column(conn, "points", "case_id"):
+        row = conn.execute("SELECT id FROM points WHERE case_id = ? AND type = 'strike' LIMIT 1", (case["id"],)).fetchone()
+        if row:
+            return row[0]
+        if parse_time(case["closes_at"]) >= parse_time(LINKED_SINCE):
+            return None   # a linked case whose strike is gone: never guess another one
+    row = conn.execute(
+        "SELECT id FROM points WHERE target_id = ? AND type = 'strike' "
+        + ("AND case_id IS NULL " if _has_column(conn, "points", "case_id") else "")
+        + "AND ABS(julianday(created_at) - julianday(?)) * 24 <= ? "
+        "ORDER BY ABS(julianday(created_at) - julianday(?)) LIMIT 1",
+        (case["target_id"], case["closes_at"], LEGACY_WINDOW_HOURS, case["closes_at"]),
+    ).fetchone()
+    return row[0] if row else None
+
+
 def create_appeal(conn, case_id, proposer_id, proposer_name, reason, now=None, closes_at=None):
     """Open a vote to remove the strike a finished case gave. Anyone registered may ask,
     including the person who got the strike (they still can't vote on it). One appeal per case."""
@@ -70,7 +99,8 @@ def create_appeal(conn, case_id, proposer_id, proposer_name, reason, now=None, c
         ).fetchone()
         if existing:
             raise CaseError("open vote already exists", 409, existing["id"])
-        if not conn.execute("SELECT 1 FROM points WHERE target_id = ? AND type = 'strike'", (orig["target_id"],)).fetchone():
+        if case_strike_id(conn, orig) is None:
+            # that strike was already forgiven or cleared; an appeal must never take a different one
             raise CaseError("no strike to remove", 409)
         target = conn.execute("SELECT full_name FROM members WHERE user_id = ?", (orig["target_id"],)).fetchone()
         cur = conn.execute(
@@ -165,26 +195,10 @@ def finish_case(conn, case_id, now=None):
             # majority; a tie or silence keeps the original verdict.
             winner = "no_vote" if not strikes + clears else "clear" if clears > strikes else "strike"
             if winner == "clear":
-                removed = 0
-                if linked:
-                    removed = conn.execute(
-                        "DELETE FROM points WHERE id = (SELECT id FROM points WHERE case_id = ? "
-                        "AND type = 'strike' LIMIT 1)", (appeal_of,),
-                    ).rowcount
-                if not removed and linked:
-                    # Strike from before cases were linked: the unlinked strike recorded closest
-                    # to when the original case closed is the one it gave.
-                    orig = conn.execute("SELECT closes_at FROM strike_votes WHERE id = ?", (appeal_of,)).fetchone()
-                    removed = conn.execute(
-                        "DELETE FROM points WHERE id = (SELECT id FROM points WHERE target_id = ? AND type = 'strike' "
-                        "AND case_id IS NULL ORDER BY ABS(julianday(created_at) - julianday(?)) LIMIT 1)",
-                        (case["target_id"], orig["closes_at"] if orig else timestamp(now)),
-                    ).rowcount
-                if not removed:   # that strike was already forgiven or cleared: take the latest one
-                    conn.execute(
-                        "DELETE FROM points WHERE id = (SELECT id FROM points WHERE target_id = ? "
-                        "AND type = 'strike' ORDER BY id DESC LIMIT 1)", (case["target_id"],),
-                    )
+                orig = conn.execute("SELECT * FROM strike_votes WHERE id = ?", (appeal_of,)).fetchone()
+                point_id = case_strike_id(conn, orig) if orig else None
+                if point_id is not None:   # only ever the strike that case gave
+                    conn.execute("DELETE FROM points WHERE id = ?", (point_id,))
             conn.execute("UPDATE strike_votes SET status = 'closed', winner = ? WHERE id = ?", (winner, case_id))
             conn.commit()
             return {"case": dict(case), "winner": winner, "strikes": strikes,

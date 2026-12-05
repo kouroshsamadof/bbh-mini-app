@@ -36,6 +36,8 @@ load_dotenv()
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import avatars
+import faps
 import kudos
 import league
 import reactions
@@ -185,6 +187,30 @@ def _get_conn():
 
 
 _reactions_ready = None
+_faps_ready = None
+_avatars_ready = None
+
+
+def _avatar_conn():
+    """Connection with the member_photos table guaranteed to exist."""
+    global _avatars_ready
+    conn = _get_conn()
+    if _avatars_ready is not conn:
+        with _lock:
+            avatars.ensure_schema(conn)
+        _avatars_ready = conn
+    return conn
+
+
+def _fap_conn():
+    """Connection with the fap_sessions table guaranteed to exist."""
+    global _faps_ready
+    conn = _get_conn()
+    if _faps_ready is not conn:
+        with _lock:
+            faps.ensure_schema(conn)
+        _faps_ready = conn
+    return conn
 
 
 def _react_conn():
@@ -335,6 +361,7 @@ def build_state():
     sm = stats_map()
     ab = abilities_map()
     ra = stat_rating_averages_map()
+    photos = avatars.versions(_avatar_conn())
     out_members = []
     for m in members:
         pid = m["user_id"]
@@ -352,6 +379,7 @@ def build_state():
             "ability": ab.get(pid),
             "stats": {k: sm.get(pid, {}).get(k, 0) for k in ("iq", "comedy", "simp", "retardness")},
             "ratingAvg": {k: ra.get(pid, {}).get(k, 0) for k in ("iq", "comedy", "simp", "retardness")},
+            "photo": photos.get(pid),          # version of their profile photo, or None
         })
     return out_members
 
@@ -402,6 +430,19 @@ def get_strike_votes(chat_id: int | None = None, user_id=None, history=False):
             "SELECT vote FROM strike_vote_votes WHERE strike_id = ? AND user_id = ?", (d["id"], user_id)
         ).fetchone()
         d["my_vote"] = mine["vote"] if mine else None
+        if d["status"] == "closed" and d["winner"] == "strike" and not d.get("appeal_of"):
+            d["strike_live"] = strike_cases.case_strike_id(_get_conn(), r) is not None
+        if d.get("appeal_of"):
+            # what is being appealed, so the ballot can say which case this is about
+            o = _get_conn().execute(
+                "SELECT id, reason, proposer_name, closes_at, winner FROM strike_votes WHERE id = ?", (d["appeal_of"],)
+            ).fetchone()
+            if o:
+                oc = {vr["vote"]: vr["c"] for vr in _get_conn().execute(
+                    "SELECT vote, COUNT(*) AS c FROM strike_vote_votes WHERE strike_id = ? GROUP BY vote", (o["id"],))}
+                d["original"] = {"id": o["id"], "reason": o["reason"], "proposer_name": o["proposer_name"],
+                                 "closes_at": strike_cases.timestamp(strike_cases.parse_time(o["closes_at"])),
+                                 "strikes": oc.get("strike", 0), "clears": oc.get("clear", 0)}
         d["closes_at"] = strike_cases.timestamp(strike_cases.parse_time(d["closes_at"]))
         d["created_at"] = strike_cases.timestamp(strike_cases.parse_time(d["created_at"]))
         result.append(d)
@@ -570,6 +611,29 @@ class Handler(BaseHTTPRequestHandler):
                 state = league.state(conn, user["id"])
             self._send_json(200, state)
             return
+        if path == "/api/fap":
+            user = _request_user(self.headers)
+            if not user:
+                self._send_json(401, {"error": "not authorized"})
+                return
+            if not _can_create_case(user):
+                self._send_json(403, {"error": "register first"})
+                return
+            conn = _fap_conn()
+            with _lock:
+                body = faps.overview(conn, user["id"], league._names(conn))
+            self._send_json(200, body)
+            return
+        if path == "/api/league/feed":
+            user = _request_user(self.headers)
+            if not user:
+                self._send_json(401, {"error": "not authorized"})
+                return
+            qs = dict(parse_qsl(parsed_path[1] if len(parsed_path) > 1 else ""))
+            with _lock:
+                body = league.feed(_league_conn(), before=qs.get("before") or None)
+            self._send_json(200, body)
+            return
         if path == "/api/plus-feed":
             user = _request_user(self.headers)
             if not user:
@@ -578,6 +642,25 @@ class Handler(BaseHTTPRequestHandler):
             conn = _get_conn()
             self._send_json(200, {"feed": kudos.feed(conn), "givenToday": kudos.given_today(conn, user["id"]),
                                   "dailyLimit": kudos.DAILY_LIMIT, "sameTargetDays": kudos.SAME_TARGET_DAYS})
+            return
+        if path.startswith("/api/avatar/"):
+            user = _request_user(self.headers)
+            if not user:
+                self._send_json(401, {"error": "not authorized"})
+                return
+            tail = path.rsplit("/", 1)[-1]
+            body = avatars.read(_avatar_conn(), DB_PATH, int(tail)) if tail.isdigit() else None
+            if body is None:
+                self._send_json(404, {"error": "no photo"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "private, max-age=31536000, immutable")   # the URL carries ?v=
+            for k, v in _cors_headers():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
             return
         if path.startswith("/api/league/photo/"):
             user = _request_user(self.headers)
@@ -647,6 +730,78 @@ class Handler(BaseHTTPRequestHandler):
             return
         _delete_photo(old)
         self._send_json(200, {"ok": True})
+
+    def _fap_post(self, path, user, data):
+        """«جق‌شمار» endpoints. Returns True when the path was one of them."""
+        if not path.startswith("/api/fap/"):
+            return False
+        if not _can_create_case(user):
+            self._send_json(403, {"error": "register first"})
+            return True
+        conn, uid = _fap_conn(), user["id"]
+        alert = None          # (kind, result) to push to the crew before answering
+        reply = []
+
+        def respond(status, body):
+            reply[:] = [status, body]
+        try:
+            with _lock:
+                if path == "/api/fap/start":
+                    res = faps.start(conn, uid)
+                    alert = ("start", res) if res["alert"] else None
+                    respond(200, {"ok": True, **res})
+                elif path == "/api/fap/stop":
+                    try:
+                        res = faps.stop(conn, uid)
+                    except faps.FapError as error:
+                        if error.status == 422:
+                            alert = ("cancel", None)
+                        raise
+                    alert = ("finish", res)
+                    respond(200, {"ok": True, **res})
+                elif path == "/api/fap/cancel":
+                    if faps.cancel(conn, uid):
+                        alert = ("cancel", None)
+                    respond(200, {"ok": True})
+                elif path == "/api/fap/log":
+                    res = faps.log(conn, uid, data.get("minutes"), data.get("days_ago", 0))
+                    alert = ("log", res)
+                    respond(200, {"ok": True, **res})
+                elif path == "/api/fap/cheer":
+                    target = data.get("user_id")
+                    if not isinstance(target, int) or isinstance(target, bool):
+                        raise faps.FapError("invalid member")
+                    sent = faps.cheer(conn, uid, target)
+                    if sent:
+                        names = league._names(conn)
+                        title, body = faps.alert_for("cheer", "", cheerer=names.get(uid, "یکی"))
+                        push.send(DB_PATH, conn, _lock, title, body, "./?screen=fap", f"cheer-{target}", to=[target])
+                    respond(200, {"ok": True, "sent": sent})
+                elif path == "/api/fap/mute":
+                    faps.set_muted(conn, uid, bool(data.get("muted")))
+                    respond(200, {"ok": True})
+                elif path == "/api/fap/delete":
+                    sid = data.get("id")
+                    if not isinstance(sid, int) or isinstance(sid, bool):
+                        raise faps.FapError("invalid session")
+                    faps.delete(conn, uid, sid)
+                    respond(200, {"ok": True})
+                else:
+                    respond(404, {"error": "not found"})
+        except faps.FapError as error:
+            respond(error.status, {"error": str(error)})
+        if alert:
+            try:
+                name = league._names(conn).get(uid) or user.get("first_name") or "یکی"
+                msg = faps.alert_for(alert[0], name, alert[1])
+                if msg:
+                    push.send(DB_PATH, conn, _lock, msg[0], msg[1], "./?screen=fap", f"fap-{uid}",
+                              exclude={uid} | faps.muted(conn))
+            except Exception:
+                logger.exception("fap alert failed")
+        if reply:
+            self._send_json(*reply)
+        return True
 
     def _league_post(self, path, user, data):
         """Returns True when the path was a league endpoint."""
@@ -756,6 +911,38 @@ class Handler(BaseHTTPRequestHandler):
         if not user:
             self._send_json(401, {"error": "not authorized"})
             return
+        if parsed_path in ("/api/avatar", "/api/avatar/remove"):
+            if not _can_create_case(user):
+                self._send_json(403, {"error": "register first"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if parsed_path == "/api/avatar/remove":
+                if 0 < length <= 16384:
+                    self.rfile.read(length)
+                with _lock:
+                    avatars.remove(_avatar_conn(), DB_PATH, user["id"])
+                self._send_json(200, {"ok": True})
+                return
+            if not 0 < length <= avatars.MAX_BYTES:
+                if 0 < length <= 4 * avatars.MAX_BYTES:
+                    self.rfile.read(length)
+                self._send_json(413, {"error": "photo must be at most 250 KB"})
+                return
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "image/jpeg":
+                self._send_json(415, {"error": "send a JPEG image"})
+                return
+            body = self.rfile.read(length)
+            try:
+                with _lock:
+                    version = avatars.save(_avatar_conn(), DB_PATH, user["id"], body)
+            except avatars.AvatarError as error:
+                self._send_json(error.status, {"error": str(error)})
+                return
+            self._send_json(200, {"ok": True, "photo": version})
+            return
         if parsed_path == "/api/league/photo":
             if not _can_create_case(user):
                 self._send_json(403, {"error": "register before joining the league"})
@@ -775,6 +962,8 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if self._league_post(parsed_path, user, data):
+            return
+        if self._fap_post(parsed_path, user, data):
             return
 
         if parsed_path == "/api/news/react":
@@ -896,9 +1085,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": str(error)})
                 return
             if parsed_path == "/api/push/test":
-                sent = push.send(DB_PATH, conn, _lock, "🔔 اعلان‌ها روشن است", "از این به بعد پرونده‌ها و خبرهای تازه را همین‌جا می‌بینی.",
-                                 "./", "test", to=[user["id"]])
-                self._send_json(200, {"ok": True, "sent": sent})
+                # Delivered inline so the app can say whether Apple/Google actually accepted it.
+                report = push.send(DB_PATH, conn, _lock, "🔔 اعلان‌ها روشن است", "از این به بعد پرونده‌ها و خبرهای تازه را همین‌جا می‌بینی.",
+                                   "./", "test", to=[user["id"]], wait=True)
+                self._send_json(200, {"ok": True, "sent": report["sent"], "failed": report["failed"]})
                 return
             self._send_json(200, {"ok": True})
             return

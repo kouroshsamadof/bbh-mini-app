@@ -8,6 +8,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import CommandHandler, ContextTypes
 
 import config
+import group_feed
 import kudos
 import league
 
@@ -49,8 +50,10 @@ def _join(names):
     return "، ".join(names[:-1]) + " و " + names[-1]
 
 
-def _button(text="باز کردن لیگ"):
-    return InlineKeyboardMarkup([[InlineKeyboardButton(text, url=APP_LINK)]])
+def _button(text="باز کردن لیگ", screen=None):
+    # t.me/<bot>?startapp=<screen> opens the Mini App on that screen (see start_param in js/app.js)
+    link = APP_LINK + "=" + screen if screen and APP_LINK.endswith("?startapp") else APP_LINK
+    return InlineKeyboardMarkup([[InlineKeyboardButton(text, url=link)]])
 
 
 def _pairs_text(season_id, week, names, with_scores=False):
@@ -131,6 +134,7 @@ async def league_tick(context: ContextTypes.DEFAULT_TYPE):
     if not chat:
         return
     await _announce_kudos(context, c, chat)
+    await _announce_app_activity(context, c, chat)
     for season_id, marker in league.pending_announcements(c):
         text = announcement_text(season_id, marker)
         if not text:
@@ -158,6 +162,27 @@ async def _announce_kudos(context, c, chat):
             logger.warning("kudos announcement %s failed; will retry", row[0])
             return
         _db.set_setting("kudos_announced_id", str(row[0]))
+
+
+async def _announce_app_activity(context, c, chat):
+    """New cases, appeals, results and news made in the app, posted to the group once each."""
+    try:
+        if group_feed.seed_if_new(c, _db.get_setting("group_feed_seeded")):
+            _db.set_setting("group_feed_seeded", "1")
+            return
+        items = group_feed.pending(c)
+    except Exception:
+        logger.exception("group feed failed")
+        return
+    for kind, ref_id, text, label in items:
+        if text:
+            screen = "news" if kind == "news" else "cases"
+            try:
+                await context.bot.send_message(chat, text, reply_markup=_button(label, screen))
+            except Exception:
+                logger.warning("group post %s/%s failed; will retry", kind, ref_id)
+                return
+        group_feed.mark(c, kind, ref_id)
 
 
 async def league_reminder(context: ContextTypes.DEFAULT_TYPE):
@@ -239,6 +264,44 @@ def make_leaguestart(is_master):
     return cmd_leaguestart
 
 
+# ---------------------------------------------------------------- one-time release teaser
+# Posted once to the crew group shortly after a deploy that carries it. Change RELEASE_KEY for the
+# next teaser; the setting remembers which ones already went out, so restarts never repeat it.
+RELEASE_KEY = "release_2026_12_05"
+RELEASE_TEASER = (
+    "📦 دیشب یه چیزی وارد اپ شد…\n\n"
+    "🔒 یه تب جدید که اسمش رو نمی‌گیم.\n"
+    "🃏 یه دسته کارت که هنوز کسی ندیده — بعضی‌هاش Legendaryان.\n"
+    "🫙 یه شیشه که منتظره پر شه.\n"
+    "👀 و یه چیزایی که فقط وقتی جلوی چشمت باشه می‌فهمی.\n\n"
+    "سؤال نپرسید. فقط اپ رو باز کنید."
+)
+
+
+def _crew_chat():
+    """Where the crew talks: the league group if set, else the group the bot last ran a case in."""
+    chat = _chat_id()
+    if chat:
+        return chat
+    row = conn().execute("SELECT chat_id FROM strike_votes WHERE chat_id < 0 ORDER BY id DESC LIMIT 1").fetchone()
+    return row[0] if row else None
+
+
+async def announce_release(context: ContextTypes.DEFAULT_TYPE):
+    if not _db or _db.get_setting(RELEASE_KEY):
+        return
+    chat = _crew_chat()
+    if not chat:
+        logger.info("release teaser: no crew group known yet")
+        return
+    try:
+        await context.bot.send_message(chat, RELEASE_TEASER, reply_markup=_button("باز کن 👀"))
+    except Exception:
+        logger.warning("release teaser failed; will try on the next start")
+        return
+    _db.set_setting(RELEASE_KEY, "sent")
+
+
 def register(app, db, is_master):
     """Call from bot.main() after the Application is built."""
     global _db
@@ -249,3 +312,4 @@ def register(app, db, is_master):
     app.job_queue.run_repeating(league_tick, interval=60, first=20, name="league-tick")
     app.job_queue.run_daily(league_reminder, time=dtime(21, 0, tzinfo=league.TZ), name="league-reminder")
     app.job_queue.run_daily(league_standings, time=dtime(23, 30, tzinfo=league.TZ), name="league-standings")
+    app.job_queue.run_once(announce_release, when=30, name="release-teaser")

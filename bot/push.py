@@ -27,7 +27,29 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
 CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
 """
 MAX_PER_USER = 8
-CONTACT = os.environ.get("VAPID_CONTACT", "mailto:admin@azizam.invalid")
+# The JWT "sub" claim. Apple's push service answers 403 BadJwtToken to every message when this is
+# a reserved domain (the old default, mailto:admin@azizam.invalid, was refused), and py_vapid only
+# signs a mailto: address or a bare https://host (no path). Default: the app's public host.
+DEFAULT_CONTACT = "https://kouroshsamadof.github.io"
+_RESERVED = (".invalid", ".local", ".localhost", ".test", ".example", "@localhost", "//localhost")
+
+
+def _contact():
+    raw = (os.environ.get("VAPID_CONTACT") or "").strip()
+    if not raw:
+        return DEFAULT_CONTACT
+    try:
+        from py_vapid import _check_sub
+        signable = _check_sub(raw)
+    except ImportError:
+        signable = raw.startswith(("mailto:", "https://"))
+    if not signable or any(ch in raw for ch in ' <>') or raw.lower().endswith(_RESERVED):   # Apple refuses these
+        logger.warning("push: ignoring VAPID_CONTACT %r (Apple or py_vapid refuses it); using %s", raw, DEFAULT_CONTACT)
+        return DEFAULT_CONTACT
+    return raw
+
+
+CONTACT = _contact()
 
 _key_lock = threading.Lock()
 _vapid = None
@@ -132,46 +154,61 @@ def _targets(conn, to=None, exclude=()):
             if r[1] not in exclude]
 
 
-def send(db_path, conn, lock, title, body, url="./", tag=None, to=None, exclude=()):
+def send(db_path, conn, lock, title, body, url="./", tag=None, to=None, exclude=(), wait=False):
     """Queue a notification for some users (or everyone) and return immediately.
 
     `conn`/`lock` are the caller's connection and lock; the network work happens in a thread
-    with its own connection so a slow push service never holds up the API or the bot."""
+    with its own connection so a slow push service never holds up the API or the bot.
+    With wait=True it delivers inline and returns {"sent": n, "failed": [reasons]} instead."""
     try:
         with lock:
             targets = _targets(conn, to, set(exclude))
     except Exception:
         logger.exception("push: could not read subscriptions")
-        return 0
+        return {"sent": 0, "failed": ["no subscriptions"]} if wait else 0
     if not targets:
-        return 0
+        return {"sent": 0, "failed": []} if wait else 0
     payload = json.dumps({"title": title, "body": body, "url": url, "tag": tag}, ensure_ascii=False)
+    if wait:
+        return _deliver(db_path, targets, payload)
     threading.Thread(target=_deliver, args=(db_path, targets, payload), daemon=True).start()
     return len(targets)
 
 
+def _service(endpoint):
+    host = endpoint.split("/")[2] if endpoint.count("/") >= 2 else endpoint
+    return "apple" if "apple.com" in host else "google" if "googleapis.com" in host else host
+
+
 def _deliver(db_path, targets, payload):
+    report = {"sent": 0, "failed": []}
     try:
         from pywebpush import WebPushException, webpush
         key = vapid(db_path)
     except Exception:
         logger.exception("push: not available")
-        return
+        report["failed"].append("push unavailable on the server")
+        return report
     gone = []
     for t in targets:
         try:
             webpush(
                 subscription_info={"endpoint": t["endpoint"], "keys": {"p256dh": t["p256dh"], "auth": t["auth"]}},
                 data=payload, vapid_private_key=key, vapid_claims={"sub": CONTACT}, ttl=6 * 3600, timeout=10,
+                headers={"Urgency": "high"},
             )
+            report["sent"] += 1
         except WebPushException as error:
             status = getattr(error.response, "status_code", None)
+            detail = (getattr(error.response, "text", "") or "")[:200]
             if status in (404, 410):          # the phone turned alerts off or uninstalled
                 gone.append(t["endpoint"])
-            else:
-                logger.warning("push to user %s failed: %s", t["user_id"], status or error)
+            # warning, not debug: a refused push is otherwise invisible to everyone
+            logger.warning("push to user %s via %s failed: %s %s", t["user_id"], _service(t["endpoint"]), status or error, detail)
+            report["failed"].append(f"{_service(t['endpoint'])} {status or 'error'} {detail}".strip())
         except Exception as error:
-            logger.warning("push to user %s failed: %s", t["user_id"], error)
+            logger.warning("push to user %s via %s failed: %s", t["user_id"], _service(t["endpoint"]), error)
+            report["failed"].append(f"{_service(t['endpoint'])} {type(error).__name__}")
     if gone:
         import sqlite3
         conn = sqlite3.connect(db_path, timeout=5)
@@ -180,6 +217,7 @@ def _deliver(db_path, targets, payload):
                 conn.executemany("DELETE FROM push_subscriptions WHERE endpoint = ?", [(e,) for e in gone])
         finally:
             conn.close()
+    return report
 
 
 # ---------------------------------------------------------------- messages shared by bot and API
