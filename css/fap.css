@@ -208,3 +208,15 @@
 .fp-ev time{font-size:.68rem;color:var(--muted);font-weight:800;white-space:nowrap}
 .fp-ev.jar,.fp-ev.perk{background:color-mix(in srgb,#8e44ad 8%,transparent);border-radius:12px;padding-inline:6px}
 @media (prefers-reduced-motion:reduce){.jar.big .jar-string,.fp-rec-dot,.fp-live-av,.fp-live-av .avatar,.nav-btn.is-live::after{animation:none}}
+
+/* mute switch in the hero */
+.fp-hero .fp-mute{flex:none;order:2;display:grid;place-items:center;width:40px;height:40px;padding:0;border-radius:50%;border:0;background:rgb(255 255 255 / .18);font-size:1.1rem}
+.fp-hero .fp-hero-jar{order:3}
+
+/* جق‌شمار announcements in the news feed */
+.news-ann{display:grid;grid-template-columns:34px 1fr auto;gap:10px;align-items:center;width:100%;padding:10px 12px;border-radius:16px;border:2px dashed color-mix(in srgb,#8e44ad 40%,var(--line));background:color-mix(in srgb,#8e44ad 7%,var(--card));text-align:start;color:var(--text);font-weight:700;font-size:.875rem;line-height:1.6}
+.news-ann-ic{display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:color-mix(in srgb,#8e44ad 16%,transparent);font-size:1.05rem}
+.news-ann-text small{display:block;font-size:.68rem;font-weight:900;color:#a66bd3}
+.news-ann time{font-size:.68rem;font-weight:800;color:var(--muted);white-space:nowrap}
+.news-ann.jar,.news-ann.perk{border-style:solid}
+#fapBox .cumtrib{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:-.01em}

@@ -179,7 +179,7 @@ async function refresh() {
   render();
   if (window.loadLeague) { await window.loadLeague(); if (state.screen === 'league') { window.renderLeague?.(); window.loadLeagueFeed?.(); } else window.renderHomeLeague?.(); }
   // the fap tab's live state also drives the red dot on its tab and the banner on home
-  if (window.loadFap) { const changed = await window.loadFap(); if (changed && state.screen === 'fap') window.renderFap?.(); else if (changed && state.screen === 'cards') window.renderCards?.(); else if (changed && state.screen === 'home') render(); }
+  if (window.loadFap) { const changed = await window.loadFap(); if (changed && state.screen === 'fap') window.renderFap?.(); else if (changed && state.screen === 'cards') window.renderCards?.(); else if (changed && (state.screen === 'home' || state.screen === 'news')) render(); }
 }
 
 function renderStatus() {
@@ -562,8 +562,11 @@ function reactBar(n) {
 const reactSummary = n => REACTIONS.filter(r => (n.reactions || {})[r.k]).slice(0, 3).map(r => `<span>${r.e || r.t} ${toFa(n.reactions[r.k])}</span>`).join('');
 
 function newsView() {
+  // posts and the crew's جق‌شمار announcements (jars, cards, finishes), newest first
+  const posts = state.news.map(n => ({ at: n.created_at, html: `<article class="news-item" data-news-id="${n.id}">${person({ id: n.author_id, name: n.author_name || 'ناشناس' }, fmtDateTime(n.created_at))}<p class="news-body">${e(n.content)}</p>${reactBar(n)}</article>` }));
+  const feed = posts.concat(window.fapAnnouncements?.() || []).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   return `${heading('خبرها', '', state.mode === 'live' ? `<button class="btn primary" data-action="write-news">${i('plus')}نوشتن</button>` : '')}
-    ${state.news.length ? `<div class="news-feed">${state.news.map(n => `<article class="news-item" data-news-id="${n.id}">${person({ id: n.author_id, name: n.author_name || 'ناشناس' }, fmtDateTime(n.created_at))}<p class="news-body">${e(n.content)}</p>${reactBar(n)}</article>`).join('')}</div>`
+    ${feed.length ? `<div class="news-feed">${feed.map(x => x.html).join('')}</div>`
       : empty('newspaper', 'هنوز خبری نیست', 'قرار بعدی یا خبر تازه‌ای داری؟', state.mode === 'live' ? `<button class="btn primary" data-action="write-news">نوشتن خبر</button>` : '')}
     ${state.plus.feed?.length ? `<section class="plus-feed"><div class="section-heading"><h2>امتیازهای مثبت اخیر</h2></div><div class="surface grouped">${state.plus.feed.slice(0, 10).map(p => `<div class="plus-item">${avatarHtml(p.targetName, p.targetId, 36)}<span><strong>${e(p.targetName || '')}</strong><small>${e(p.giverName || 'ادمین')}${p.reason ? '، «' + e(p.reason) + '»' : ''}</small></span><b>${signed(1)}</b></div>`).join('')}</div></section>` : ''}`;
 }
@@ -1206,7 +1209,7 @@ async function init() {
   if (fromUrl) history.replaceState({ screen: 'home' }, '', location.pathname);
   if (wanted && TITLES[wanted] && wanted !== 'home') showScreen(wanted);
   readPushState().then(() => { if (state.screen === 'home' || state.screen === 'me') render(); });
-  window.loadFap?.().then(() => { if (state.screen === 'home') render(); });   // live banner + tab dot
+  window.loadFap?.().then(() => { if (state.screen === 'home' || state.screen === 'news') render(); });   // live banner, tab dot, news announcements
   // Live counts: every 15s while a case is open (others' votes show up quickly), otherwise every
   // minute, and right away when the app comes back from the background (phones pause timers there).
   let lastRefresh = Date.now();

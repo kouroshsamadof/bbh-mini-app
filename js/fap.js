@@ -187,7 +187,7 @@ function stainMap(d) {
     ? `<div class="hm-detail"><b>${fpDay(sel.day)}</b><span>${Object.entries(sel.users).sort((a, b) => b[1] - a[1]).map(([id, n]) => `${e(d.board.find(x => x.userId === Number(id))?.name || 'یکی')} ${toFa(n)}`).join('، ') || 'هیچی 🧼'}</span></div>`
     : '<div class="hm-detail hint">روی یه روز بزن ببین کی بوده</div>';
   return `<section class="card fp-map">
-    <div class="card-head"><h2>تقویم جق</h2><span class="chip">${toFa(vals.reduce((a, b) => a + b, 0))} بار</span></div>
+    <div class="card-head"><h2><bdi class="cumtrib">CUMtributions</bdi></h2><span class="chip">${toFa(vals.reduce((a, b) => a + b, 0))} بار</span></div>
     <div class="fp-whos">${chips}</div>
     <div class="hm">
       <div class="hm-months" style="--weeks:${weeks.length}">${heads.map(h => `<span>${h}</span>`).join('')}</div>
@@ -274,6 +274,16 @@ const fpAgo = iso => {
   if (s < 86400) return `${toFa(Math.floor(s / 3600))} ساعت پیش`;
   return `${toFa(Math.floor(s / 86400))} روز پیش`;
 };
+/* The crew's events as small announcements in the news feed. "Started" stays out: the live
+   banner already covers who's going right now. */
+window.fapAnnouncements = () => ((fap.data && fap.data.events) || [])
+  .filter(ev => FP_EVENT[ev.kind] && ev.kind !== 'start')
+  .slice(0, 20)
+  .map(ev => {
+    const [ic, text] = FP_EVENT[ev.kind](ev);
+    return { at: ev.at, html: `<button class="news-ann ${ev.kind}" data-go="${ev.kind === 'perk' ? 'cards' : 'fap'}"><span class="news-ann-ic">${ic}</span><span class="news-ann-text"><small>جق‌شمار</small>${text}</span><time>${fpAgo(ev.at)}</time></button>` };
+  });
+
 function eventsCard(d) {
   const evs = (d.events || []).filter(ev => FP_EVENT[ev.kind]).slice(0, 12);
   return `<section class="card fp-events">
@@ -293,13 +303,13 @@ function renderFap() {
   if (d.forbidden) { box.innerHTML = '<div class="card"><div class="empty-state">جق‌شمار فقط برای اعضای ثبت‌نام‌شده‌ست.</div></div>'; return; }
   const c = d.crew;
   box.innerHTML = `<div class="fp-hero">
+      <button class="fp-mute ${d.muted ? '' : 'on'}" data-fp="mute" aria-pressed="${!d.muted}" aria-label="اعلان‌های جق">${d.muted ? '🔕' : '🔔'}</button>
       <div><div class="fp-hero-title">💦 جق‌شمار</div><div class="fp-hero-sub">امروز ${toFa(c.today)} بار در جمع، این ماه ${toFa(c.month)} بار، ${toFa(c.jars)} شیشه‌ی پر</div></div>
       <span class="fp-hero-jar">${jarSvg(0.65)}</span>
     </div>
     ${liveCard(d)}
     ${stopwatchCard(d)}
     ${jarCard(d)}
-    ${eventsCard(d)}
     ${statsCard(d.me)}
     ${window.cardsPreview ? cardsPreview(d) : perksCard(d.me)}
     ${boardCard(d)}
