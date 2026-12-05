@@ -259,12 +259,10 @@ function perksCard(me) {
 function liveCard(d) {
   const others = (d.live || []).filter(l => l.userId !== ME_ID);
   if (!others.length) return '';
-  // one slim strip: who's going, their timer, and a cheer button
-  return `<section class="fp-live-strip" aria-label="الان مشغول"><span class="fp-rec-dot"></span>
-    ${others.map(l => `<span class="fp-live-pill">${avatarHtml(l.name, l.userId, 24)}<b>${e(l.name)}</b>
-      <span class="fp-live-clock" data-since="${e(l.startedAt)}">${fpDur((Date.now() - Date.parse(l.startedAt)) / 1000)}</span>
-      <button class="fp-cheer-mini" data-fp="cheer" data-id="${l.userId}" aria-label="تشویق ${e(l.name)}">👏${l.cheers ? `<small>${toFa(l.cheers)}</small>` : ''}</button></span>`).join('')}
-  </section>`;
+  // one plain line at the top: who's going and for how long (tap a name to cheer them on)
+  return `<div class="fp-live-line" aria-label="الان مشغول"><span class="fp-rec-dot"></span>
+    ${others.map(l => `<button class="fp-live-who" data-fp="cheer" data-id="${l.userId}" aria-label="تشویق ${e(l.name)}"><b>${e(l.name)}</b> <span class="fp-live-clock" data-since="${e(l.startedAt)}">${fpDur((Date.now() - Date.parse(l.startedAt)) / 1000)}</span></button>`).join('<span class="fp-live-sep">،</span>')}
+  </div>`;
 }
 
 const FP_EVENT = {
@@ -319,7 +317,7 @@ function renderFap() {
   const c = d.crew;
   const run = d.me.runningSince;
   // the stopwatch is the page's main action: one big button in the header
-  box.innerHTML = `<section class="fp-main ${run ? 'running' : ''}">
+  box.innerHTML = `${liveCard(d)}<section class="fp-main ${run ? 'running' : ''}">
       <div class="fp-main-top"><span class="fp-hero-title">${i('droplets')}جق‌شمار</span>
         <button class="fp-mute ${d.muted ? '' : 'on'}" data-fp="mute" aria-pressed="${!d.muted}" aria-label="${d.muted ? 'اعلان‌های جق خاموش' : 'اعلان‌های جق روشن'}">${i(d.muted ? 'bell-off' : 'bell')}</button></div>
       <button class="fp-big" data-fp="${run ? 'stop' : 'start'}" aria-label="${run ? 'تمام شد' : 'شروع'}">
@@ -329,7 +327,6 @@ function renderFap() {
       ${run ? '<button class="fp-main-link" data-fp="cancel">لغو، اشتباهی زدم</button>' : '<button class="fp-main-link" data-fp="log">یادم رفت تایمر بزنم</button>'}
       <div class="fp-hero-sub">امروز ${toFa(c.today)} بار در جمع، این ماه ${toFa(c.month)} بار، ${toFa(c.jars)} شیشه‌ی پر</div>
     </section>
-    ${liveCard(d)}
     ${jarCard(d)}
     ${statsCard(d.me)}
     ${window.cardsPreview ? cardsPreview(d) : perksCard(d.me)}
