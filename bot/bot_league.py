@@ -8,6 +8,7 @@ from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import CommandHandler, ContextTypes
 
 import config
+import group_feed
 import kudos
 import league
 
@@ -49,8 +50,10 @@ def _join(names):
     return "، ".join(names[:-1]) + " و " + names[-1]
 
 
-def _button(text="باز کردن لیگ"):
-    return InlineKeyboardMarkup([[InlineKeyboardButton(text, url=APP_LINK)]])
+def _button(text="باز کردن لیگ", screen=None):
+    # t.me/<bot>?startapp=<screen> opens the Mini App on that screen (see start_param in js/app.js)
+    link = APP_LINK + "=" + screen if screen and APP_LINK.endswith("?startapp") else APP_LINK
+    return InlineKeyboardMarkup([[InlineKeyboardButton(text, url=link)]])
 
 
 def _pairs_text(season_id, week, names, with_scores=False):
@@ -131,6 +134,7 @@ async def league_tick(context: ContextTypes.DEFAULT_TYPE):
     if not chat:
         return
     await _announce_kudos(context, c, chat)
+    await _announce_app_activity(context, c, chat)
     for season_id, marker in league.pending_announcements(c):
         text = announcement_text(season_id, marker)
         if not text:
@@ -158,6 +162,27 @@ async def _announce_kudos(context, c, chat):
             logger.warning("kudos announcement %s failed; will retry", row[0])
             return
         _db.set_setting("kudos_announced_id", str(row[0]))
+
+
+async def _announce_app_activity(context, c, chat):
+    """New cases, appeals, results and news made in the app, posted to the group once each."""
+    try:
+        if group_feed.seed_if_new(c, _db.get_setting("group_feed_seeded")):
+            _db.set_setting("group_feed_seeded", "1")
+            return
+        items = group_feed.pending(c)
+    except Exception:
+        logger.exception("group feed failed")
+        return
+    for kind, ref_id, text, label in items:
+        if text:
+            screen = "news" if kind == "news" else "cases"
+            try:
+                await context.bot.send_message(chat, text, reply_markup=_button(label, screen))
+            except Exception:
+                logger.warning("group post %s/%s failed; will retry", kind, ref_id)
+                return
+        group_feed.mark(c, kind, ref_id)
 
 
 async def league_reminder(context: ContextTypes.DEFAULT_TYPE):

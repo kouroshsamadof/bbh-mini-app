@@ -896,9 +896,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": str(error)})
                 return
             if parsed_path == "/api/push/test":
-                sent = push.send(DB_PATH, conn, _lock, "🔔 اعلان‌ها روشن است", "از این به بعد پرونده‌ها و خبرهای تازه را همین‌جا می‌بینی.",
-                                 "./", "test", to=[user["id"]])
-                self._send_json(200, {"ok": True, "sent": sent})
+                # Delivered inline so the app can say whether Apple/Google actually accepted it.
+                report = push.send(DB_PATH, conn, _lock, "🔔 اعلان‌ها روشن است", "از این به بعد پرونده‌ها و خبرهای تازه را همین‌جا می‌بینی.",
+                                   "./", "test", to=[user["id"]], wait=True)
+                self._send_json(200, {"ok": True, "sent": report["sent"], "failed": report["failed"]})
                 return
             self._send_json(200, {"ok": True})
             return

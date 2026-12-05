@@ -674,18 +674,39 @@ async function enablePush() {
   try {
     const reg = await navigator.serviceWorker.ready;
     const key = await fetch(API_BASE + '/api/push/key').then(r => r.json());
-    const sub = await reg.pushManager.getSubscription()
-      || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key.publicKey) });
+    const serverKey = b64ToBytes(key.publicKey);
+    let sub = await reg.pushManager.getSubscription();
+    // A subscription made for an older server key can never receive anything: replace it.
+    const oldKey = sub?.options?.applicationServerKey && new Uint8Array(sub.options.applicationServerKey);
+    if (sub && oldKey && (oldKey.length !== serverKey.length || oldKey.some((b, n) => b !== serverKey[n]))) {
+      await sub.unsubscribe().catch(() => null);
+      sub = null;
+    }
+    sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey });
     const { status } = await post('/api/push/subscribe', { subscription: sub.toJSON() });
     if (status !== 200) throw new Error('not saved');
     pushState = 'on';
     haptic('medium');
-    showToast('اعلان‌ها روشن شد.');
-    post('/api/push/test');
+    render();
+    await testPush();
+    return;
   } catch (_) {
     showToast('اعلان روشن نشد — دوباره امتحان کن.', 'bad');
   }
   render();
+}
+/* Sends one alert to this phone and says whether Apple/Google took it, so "on" means it works. */
+async function testPush() {
+  showToast('یک اعلان آزمایشی فرستادیم…');
+  const { status, body } = await post('/api/push/test');
+  if (status === 200 && body?.sent > 0) showToast('اعلان آزمایشی رفت — باید همین الان روی گوشی بیاید.');
+  // the push service's own answer (e.g. "apple 403 BadJwtToken") so a screenshot says what went wrong
+  else if (status === 200 && body?.failed?.length) showToast(`سرور اپل/گوگل اعلان را قبول نکرد (${String(body.failed[0]).replace(/[<>&"]/g, '').slice(0, 80)}). اعلان را خاموش و دوباره روشن کن.`, 'bad');
+  else if (status === 200) showToast('این گوشی روی سرور ثبت نشده — اعلان را خاموش و دوباره روشن کن.', 'warn');
+  else showToast('اعلان آزمایشی نرفت — اینترنت را چک کن و دوباره بزن.', 'warn');
+}
+function pushOnSheet() {
+  openSheet('اعلان‌ها', 'روی این گوشی روشن است', `<p class="form-help">اگر اعلانی نمی‌آید، یک اعلان آزمایشی بفرست. اگر نیامد، از تنظیمات گوشی اعلان‌های BBH Brotherhood و حالت تمرکز (Focus) را چک کن.</p><div class="button-row"><button class="btn primary" data-action="push-test">فرستادن اعلان آزمایشی</button><button class="btn danger" data-action="push-off-ask">خاموش کن</button></div>`);
 }
 async function disablePush() {
   const sub = await pushSubscription().catch(() => null);
@@ -866,10 +887,12 @@ document.addEventListener('click', async ev => {
   if (a === 'back') history.back();
   if (a === 'appeal') appealSheet(Number(el.dataset.case));
   if (a === 'push-toggle') {
-    if (pushState === 'on') confirmSheet('خاموش کردن اعلان‌ها', 'دیگر خبر پرونده‌ها و خبرهای تازه روی این گوشی نمی‌آید.', 'push-off', '', 'خاموش کن');
+    if (pushState === 'on') pushOnSheet();
     else if (pushState === 'denied') showToast('از تنظیمات گوشی، اعلان‌های این اپ را باز کن.', 'warn');
     else enablePush();
   }
+  if (a === 'push-test') { closeSheet(); testPush(); }
+  if (a === 'push-off-ask') confirmSheet('خاموش کردن اعلان‌ها', 'دیگر خبر پرونده‌ها و خبرهای تازه روی این گوشی نمی‌آید.', 'push-off', '', 'خاموش کن');
   if (a === 'push-off') { closeSheet(); disablePush(); }
   if (a === 'push-dismiss') { try { localStorage.setItem(PUSH_DISMISS_KEY, '1'); } catch (_) { /* ok */ } render(); }
   if (a === 'case-view') { state.caseView = el.dataset.view; render(); }
@@ -1109,8 +1132,11 @@ async function init() {
   await loadAll();
   render();
   $('#content').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
-  const wanted = new URLSearchParams(location.search).get('screen');   // opened from a notification
-  if (wanted) { history.replaceState({ screen: 'home' }, '', location.pathname); if (TITLES[wanted] && wanted !== 'home') showScreen(wanted); }
+  // opened from a notification (?screen=) or a group post's t.me/<bot>?startapp=<screen> button
+  const fromUrl = new URLSearchParams(location.search).get('screen');
+  const wanted = fromUrl || tg?.initDataUnsafe?.start_param;
+  if (fromUrl) history.replaceState({ screen: 'home' }, '', location.pathname);
+  if (wanted && TITLES[wanted] && wanted !== 'home') showScreen(wanted);
   readPushState().then(() => { if (state.screen === 'home' || state.screen === 'me') render(); });
   setInterval(() => { if (document.visibilityState === 'visible' && state.mode === 'live' && !sheet().open) refresh(); }, 60000);
 }

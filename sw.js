@@ -2,7 +2,7 @@
    the next open; the cache is only used when the phone is offline. API calls (another
    origin) and anything that isn't a GET are left alone. */
 'use strict';
-const CACHE = 'azizam-shell-v4';
+const CACHE = 'azizam-shell-v5';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest',
   'css/app.css', 'css/league.css',
