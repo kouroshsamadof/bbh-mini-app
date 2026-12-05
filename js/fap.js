@@ -320,8 +320,8 @@ function renderFap() {
   const run = d.me.runningSince;
   // the stopwatch is the page's main action: one big button in the header
   box.innerHTML = `<section class="fp-main ${run ? 'running' : ''}">
-      <div class="fp-main-top"><span class="fp-hero-title">💦 جق‌شمار</span>
-        <button class="fp-mute ${d.muted ? '' : 'on'}" data-fp="mute" aria-pressed="${!d.muted}" aria-label="اعلان‌های جق">${d.muted ? '🔕' : '🔔'}</button></div>
+      <div class="fp-main-top"><span class="fp-hero-title">${i('droplets')}جق‌شمار</span>
+        <button class="fp-mute ${d.muted ? '' : 'on'}" data-fp="mute" aria-pressed="${!d.muted}" aria-label="${d.muted ? 'اعلان‌های جق خاموش' : 'اعلان‌های جق روشن'}">${i(d.muted ? 'bell-off' : 'bell')}</button></div>
       <button class="fp-big" data-fp="${run ? 'stop' : 'start'}" aria-label="${run ? 'تمام شد' : 'شروع'}">
         <span class="fp-ring"></span>
         <span class="fp-big-in">${run ? `<b id="fpClock">${fpDur((Date.now() - Date.parse(run)) / 1000)}</b><small>تمام شد 💦</small>` : '<b class="fp-go">🍆</b><small>شروع</small>'}</span>
@@ -495,7 +495,7 @@ document.addEventListener('click', async ev => {
   }
   if (a === 'mute') {
     const { status } = await fapAction('/api/fap/mute', { muted: !d.muted });
-    if (status === 200) { d.muted = !d.muted; renderFap(); showToast(d.muted ? 'اعلان‌های جق خاموش شد 🔕' : 'اعلان‌های جق روشن شد 🔔'); }
+    if (status === 200) { d.muted = !d.muted; renderFap(); showToast(d.muted ? 'اعلان‌های جق خاموش شد' : 'اعلان‌های جق روشن شد'); }
   }
   if (a === 'perk') {
     const p = (d.me.perkList || []).find(x => x.key === el.dataset.k);

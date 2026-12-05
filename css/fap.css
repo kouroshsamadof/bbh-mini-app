@@ -264,3 +264,6 @@
 .fp-jar-card .fp-shelf-wrap{justify-self:stretch;text-align:start}
 .fp-jar-wrap{transform-origin:50% 100%}
 .fp-drop{position:absolute;top:0;left:50%;font-size:34px;pointer-events:none;z-index:3;filter:drop-shadow(0 3px 3px rgb(0 0 0 / .3))}
+.fp-main .fp-mute svg{width:20px;height:20px;stroke-width:2.4;color:#fff}
+.fp-main .fp-hero-title{display:inline-flex;align-items:center;gap:6px}
+.fp-main .fp-hero-title svg{width:22px;height:22px;stroke-width:2.6}
