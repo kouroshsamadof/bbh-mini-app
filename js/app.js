@@ -273,6 +273,41 @@ function render() {
   if (state.screen === 'home') window.renderHomeLeague?.();
   if (state.screen === 'league') window.renderLeague?.();
   startCountdowns();
+  watchNewsRain();
+}
+
+/* ---------------------------------------------------------- reaction rain */
+/* A post that got «به کیرم» (🍆), «تافهههه» (🗿) or «حلال اولسون» (📿) rains that emoji the first
+   time each person actually has it in front of their eyes: most of the post on screen. Once per
+   post and reaction per phone; whoever gave the reaction already saw their own rain. */
+const RAIN_KEY = 'azizam-rain-seen';
+function rainSeen() { try { return JSON.parse(localStorage.getItem(RAIN_KEY) || '{}'); } catch (_) { return {}; } }
+function markRainSeen(newsId, key) {
+  const seen = rainSeen();
+  seen[newsId + ':' + key] = 1;
+  const keys = Object.keys(seen);
+  if (keys.length > 400) keys.slice(0, keys.length - 400).forEach(k => delete seen[k]);
+  try { localStorage.setItem(RAIN_KEY, JSON.stringify(seen)); } catch (_) { /* ok */ }
+}
+let rainObserver = null;
+function watchNewsRain() {
+  if (!('IntersectionObserver' in window) || state.mode !== 'live') return;
+  rainObserver?.disconnect();
+  rainObserver = new IntersectionObserver(entries => {
+    for (const en of entries) {
+      if (!en.isIntersecting || en.intersectionRatio < 0.6 || sheet().open) continue;
+      const n = state.news.find(x => x.id === Number(en.target.dataset.newsId));
+      if (!n) continue;
+      const seen = rainSeen(), mine = new Set(n.myReactions || []);
+      const due = REACTIONS.filter(r => r.rain && (n.reactions || {})[r.k] && !mine.has(r.k) && !seen[n.id + ':' + r.k]);
+      if (!due.length) continue;
+      due.forEach(r => markRainSeen(n.id, r.k));
+      rainObserver.unobserve(en.target);
+      // a beat after it settles in view, so it lands while they're reading it
+      setTimeout(() => emojiRain(due.map(r => r.rain)), 350);
+    }
+  }, { threshold: [0.6] });
+  $$('[data-news-id]').forEach(el => rainObserver.observe(el));
 }
 
 /* Placeholder shaped like the home screen, so the first paint doesn't jump when data lands. */
@@ -358,7 +393,7 @@ function homeView() {
       <button class="qa orange" data-go="league"><span>${i('flame')}</span>لیگ</button>
     </nav>
       <section><div class="section-heading"><h2>خبر تازه</h2><button class="link-btn" data-go="news">همه ${i('chevron-left')}</button></div>
-        ${news ? `<button class="news-peek" data-go="news">${avatarHtml(news.author_name, news.author_id, 38)}<span><small>${e(news.author_name || 'ناشناس')}، ${fmtDate(news.created_at)}</small><strong>${e(news.content.length > 120 ? news.content.slice(0, 120) + '…' : news.content)}</strong>${reactSummary(news) ? `<em class="peek-reacts">${reactSummary(news)}</em>` : ''}</span></button>`
+        ${news ? `<button class="news-peek" data-go="news" data-news-id="${news.id}">${avatarHtml(news.author_name, news.author_id, 38)}<span><small>${e(news.author_name || 'ناشناس')}، ${fmtDate(news.created_at)}</small><strong>${e(news.content.length > 120 ? news.content.slice(0, 120) + '…' : news.content)}</strong>${reactSummary(news) ? `<em class="peek-reacts">${reactSummary(news)}</em>` : ''}</span></button>`
           : `<div class="todo-row calm"><span class="todo-text"><strong>هنوز خبری نیست</strong></span><button class="link-btn" data-action="write-news">نوشتن خبر</button></div>`}
       </section>
       ${top.length ? `<section><div class="section-heading"><h2>بالای جدول</h2><button class="link-btn" data-go="rankings">رتبه‌بندی ${i('chevron-left')}</button></div>
@@ -496,9 +531,12 @@ function rankingsView() {
     ${rows.map((m, k) => `<button class="rank-row ${m.id === ME_ID ? 'is-me' : ''}" data-action="member" data-id="${m.id}"><span class="rank">${k < 3 ? `<i class="medal m${k + 1}">${toFa(k + 1)}</i>` : toFa(k + 1)}</span>${person(m, m.id === ME_ID ? 'تو' : m.ability ? e(m.ability) : m.username ? `<bdi>@${e(m.username)}</bdi>` : 'عضو برادری')}<strong class="rank-number">${signed(m.final)}</strong><span class="strike-number">${toFa(summarize(m).strikesLeft)}</span></button>`).join('')}</div>`;
 }
 
+// rain: the emoji that falls over the screen when someone gives it, and for everyone else the
+// first time that post is in front of their eyes (see newsRain)
 const REACTIONS = [
-  { k: 'fire', e: '🔥' }, { k: 'laugh', e: '😂' }, { k: 'heart', e: '❤️' },
-  { k: 'clap', e: '👏' }, { k: 'skull', e: '💀' }, { k: 'lame', t: 'تافهههه' }, { k: 'halal', t: 'حلال اولسون' },
+  { k: 'fire', e: '🔥' }, { k: 'laugh', e: '😂' }, { k: 'heart', e: '❤️' }, { k: 'like', e: '👍' }, { k: 'dislike', e: '👎' },
+  { k: 'clap', e: '👏' }, { k: 'skull', e: '💀' },
+  { k: 'lame', t: 'تافهههه', rain: '🗿' }, { k: 'halal', t: 'حلال اولسون', rain: '📿' }, { k: 'dgaf', t: 'به کیرم', rain: '🍆' },
 ];
 const reactLabel = r => r.t ? `<span class="react-word">${r.t}</span>` : `<span class="react-emoji">${r.e}</span>`;
 function reactBar(n) {
@@ -513,7 +551,7 @@ const reactSummary = n => REACTIONS.filter(r => (n.reactions || {})[r.k]).slice(
 
 function newsView() {
   return `${heading('خبرها', '', state.mode === 'live' ? `<button class="btn primary" data-action="write-news">${i('plus')}نوشتن</button>` : '')}
-    ${state.news.length ? `<div class="news-feed">${state.news.map(n => `<article class="news-item">${person({ id: n.author_id, name: n.author_name || 'ناشناس' }, fmtDateTime(n.created_at))}<p class="news-body">${e(n.content)}</p>${reactBar(n)}</article>`).join('')}</div>`
+    ${state.news.length ? `<div class="news-feed">${state.news.map(n => `<article class="news-item" data-news-id="${n.id}">${person({ id: n.author_id, name: n.author_name || 'ناشناس' }, fmtDateTime(n.created_at))}<p class="news-body">${e(n.content)}</p>${reactBar(n)}</article>`).join('')}</div>`
       : empty('newspaper', 'هنوز خبری نیست', 'قرار بعدی یا خبر تازه‌ای داری؟', state.mode === 'live' ? `<button class="btn primary" data-action="write-news">نوشتن خبر</button>` : '')}
     ${state.plus.feed?.length ? `<section class="plus-feed"><div class="section-heading"><h2>امتیازهای مثبت اخیر</h2></div><div class="surface grouped">${state.plus.feed.slice(0, 10).map(p => `<div class="plus-item">${avatarHtml(p.targetName, p.targetId, 36)}<span><strong>${e(p.targetName || '')}</strong><small>${e(p.giverName || 'ادمین')}${p.reason ? '، «' + e(p.reason) + '»' : ''}</small></span><b>${signed(1)}</b></div>`).join('')}</div></section>` : ''}`;
 }
@@ -929,6 +967,10 @@ document.addEventListener('click', async ev => {
         chip?.classList.add(key === 'lame' ? 'wobble' : 'popped');
         if (key === 'lame') showToast('تافهههه!', 'warn');
         if (key === 'halal') { showToast('حلال اولسون!'); burst(chip, ['#58cc02', '#ffc800', '#1cb0f6']); }
+        if (key === 'dgaf') showToast('به کیرم!');
+        const r = REACTIONS.find(x => x.k === key);
+        if (r?.rain) { markRainSeen(id, key); emojiRain(r.rain); }
+        else if (r?.e) emojiPop(chip, r.e, 8);
       }
       const { status, body } = await post('/api/news/react', { news_id: id, reaction: key });
       if (status === 200 && body?.ok) { n.reactions = body.reactions; n.myReactions = body.myReactions; }

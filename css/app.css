@@ -509,3 +509,11 @@ dialog.closing::backdrop{animation:fade-out 240ms ease forwards}
 .appealed-case small{color:var(--muted);font-weight:700;font-size:.78rem;line-height:1.6}
 .appealed-case .appeal-ask{font-weight:900;font-size:1rem;margin-top:2px}
 .case-reason small{display:block;color:var(--muted);font-size:.72rem;font-weight:800}
+.react.dgaf,.pick.dgaf{background:color-mix(in srgb,#8e44ad 16%,var(--card));border-color:color-mix(in srgb,#8e44ad 50%,var(--line));color:#7d3c98}
+[data-theme=dark] .react.dgaf,[data-theme=dark] .pick.dgaf{color:#c39bd3}
+.react.dgaf.on{background:#8e44ad;border-color:#6c3483;color:#fff}
+.pick.dgaf{border:2px solid color-mix(in srgb,#8e44ad 50%,var(--line))}
+
+/* emoji rain / pops (js/fx.js) */
+.fx-layer{position:fixed;inset:0;z-index:300;pointer-events:none;overflow:hidden}
+.fx-drop{position:absolute;top:0;line-height:1;will-change:transform,opacity;filter:drop-shadow(0 3px 4px rgb(0 0 0 / .25))}
