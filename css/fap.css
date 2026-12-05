@@ -256,3 +256,11 @@
 .fp-main.running .fp-big-in{animation:fp-pulse 1s ease-in-out infinite}
 .fp-main-link{border:0;background:none;color:#fff;font-weight:900;font-size:.85rem;text-decoration:underline;text-underline-offset:3px;opacity:.9}
 .fp-main .fp-hero-sub{font-size:.78rem;opacity:.85}
+
+/* the jar, centred, with its numbers under it */
+.fp-jar-card{grid-template-columns:1fr;justify-items:center;text-align:center;gap:8px}
+.fp-jar-card .fp-jar-wrap{width:160px}
+.fp-jar-card .fp-jar-text{justify-items:center}
+.fp-jar-card .fp-shelf-wrap{justify-self:stretch;text-align:start}
+.fp-jar-wrap{transform-origin:50% 100%}
+.fp-drop{position:absolute;top:0;left:50%;font-size:34px;pointer-events:none;z-index:3;filter:drop-shadow(0 3px 3px rgb(0 0 0 / .3))}

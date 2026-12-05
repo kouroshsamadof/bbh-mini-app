@@ -353,28 +353,88 @@ function syncClock() {
   }, 250);
 }
 
-/* The new drop going into the jar: animate from the old level to the new one, and if the jar
-   just filled up, slam the lid and make it rain. */
-function celebrate(res, before) {
-  document.querySelector('.fp-jar-wrap')?.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
-  const svg = document.querySelector('.fp-jar-wrap .jar');
-  if (svg && before != null) {
-    const liquid = svg.querySelector('.jar-liquid');
-    const target = liquid.style.transform;
-    liquid.style.transition = 'none';
-    liquid.style.transform = `translateY(${(1 - before) * 112}px)`;
-    requestAnimationFrame(() => requestAnimationFrame(() => { liquid.style.transition = ''; liquid.style.transform = target; }));
+/* A finished session, played on the jar: a drop falls in, the jar squashes, the liquid springs up
+   and the count pops. When that fills the jar: it tops up to the brim, the lid slams, the jar
+   shakes in a rain, shrinks off onto the shelf (where it lands as the newest jar) and a fresh empty
+   jar pops in. Called after the tab has re-rendered with the new numbers. */
+const fpWait = ms => new Promise(r => setTimeout(r, ms));
+async function celebrate(res, before) {
+  const size = fap.data.jarSize;
+  const wrap = document.querySelector('.fp-jar-wrap');
+  if (!wrap) return;
+  wrap.scrollIntoView({ block: 'center', behavior: reduceMotion() ? 'auto' : 'smooth' });
+  const count = document.querySelector('.fp-jar-text strong');
+  if (reduceMotion()) {
+    if (res.jarFilled) { emojiRain(['💦', '🫙']); showToast(`شیشه‌ی شماره‌ی ${toFa(res.jars)} پر شد! 🫙🤢`); }
+    return queueCards(res);
   }
-  emojiPop(document.querySelector('.fp-jar-wrap'), '💦', 12);
-  // new cards: flipped open one by one, after the jar has had its moment
+  const finalHtml = wrap.innerHTML, finalCount = count?.textContent;
+  // show the jar as it was, then play the drop into it
+  if (res.jarFilled) {
+    wrap.innerHTML = jarSvg(before, { big: true, label: `شیشه‌ی ${toFa(res.jars)}` });
+    if (count) count.textContent = `${toFa(size - 1)} از ${toFa(size)}`;
+  }
+  let liquid = wrap.querySelector('.jar-liquid');
+  const to = liquid.style.transform;
+  liquid.style.transition = 'none';
+  liquid.style.transform = `translateY(${(1 - before) * 112}px)`;
+  await fpWait(380);
+  const drop = document.createElement('span');
+  drop.className = 'fp-drop';
+  drop.textContent = '💦';
+  wrap.appendChild(drop);
+  await drop.animate([
+    { transform: 'translate(-50%, -150px) scale(.5)', opacity: 0 },
+    { opacity: 1, offset: 0.25 },
+    { transform: 'translate(-50%, 30px) scale(1)', opacity: 1 },
+  ], { duration: 560, easing: 'cubic-bezier(.55,0,1,.45)' }).finished;
+  drop.remove();
+  haptic('medium');
+  wrap.animate([{ transform: 'none' }, { transform: 'scale(1.08,.9)' }, { transform: 'scale(.96,1.05)' }, { transform: 'none' }],
+    { duration: 480, easing: 'ease-out' });
+  emojiPop(wrap, '💦', 10);
+  liquid.style.transition = 'transform 1.1s cubic-bezier(.34,1.35,.64,1)';
+  liquid.style.transform = res.jarFilled ? 'translateY(0px)' : to;
+  if (count) {
+    count.textContent = res.jarFilled ? `${toFa(size)} از ${toFa(size)}` : finalCount;
+    count.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.35)', color: '#c995f0' }, { transform: 'scale(1)' }], { duration: 520, easing: 'ease-out' });
+  }
+  if (!res.jarFilled) return queueCards(res);
+
+  // full: lid slams, shake and rain, off to the shelf, a fresh jar
+  await fpWait(1100);
+  const lid = wrap.querySelector('.jar-lid-g');
+  lid?.animate([{ transform: 'translateY(-46px) rotate(-8deg)' }, { transform: 'translateY(3px)' }, { transform: 'none' }],
+    { duration: 420, easing: 'cubic-bezier(.3,1.6,.5,1)' });
+  await fpWait(380);
+  haptic('heavy');
+  wrap.animate([{ transform: 'none' }, { transform: 'rotate(-6deg)' }, { transform: 'rotate(5deg)' }, { transform: 'rotate(-3deg)' }, { transform: 'none' }],
+    { duration: 600, easing: 'ease-in-out' });
+  emojiRain(['💦', '🫙', '🥛', '🍆']);
+  showToast(`شیشه‌ی شماره‌ی ${toFa(res.jars)} پر شد! 🫙🤢`);
+  await fpWait(1500);
+  const shelf = document.querySelector('.fp-shelf');
+  const svg = wrap.querySelector('svg');
+  if (svg && shelf) {
+    const a = wrap.getBoundingClientRect(), b = shelf.getBoundingClientRect();
+    await svg.animate([{ transform: 'none', opacity: 1 },
+      { transform: `translate(${b.left + b.width / 2 - (a.left + a.width / 2)}px, ${b.top - a.top}px) scale(.22)`, opacity: 0.4 }],
+      { duration: 650, easing: 'cubic-bezier(.5,0,.75,0)' }).finished;
+  }
+  wrap.innerHTML = finalHtml;
+  if (count) count.textContent = finalCount;
+  wrap.querySelector('svg')?.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'scale(1.06)', opacity: 1 }, { transform: 'none' }],
+    { duration: 520, easing: 'cubic-bezier(.34,1.56,.64,1)' });
+  const minis = document.querySelectorAll('.fp-shelf .fp-mini');
+  minis[minis.length - 1]?.animate([{ transform: 'translateY(-50px) scale(.5)', opacity: 0 }, { transform: 'translateY(4px)', opacity: 1 }, { transform: 'none' }],
+    { duration: 600, easing: 'cubic-bezier(.34,1.56,.64,1)' });
+  queueCards(res, 600);
+}
+/* new cards: flipped open one by one, after the jar has had its moment */
+function queueCards(res, delay = 1300) {
   if ((res.newPerks || []).length) setTimeout(() => window.revealCards
     ? revealCards(res.newPerks.map(p => p.key))
-    : res.newPerks.forEach(p => showToast(`نشان جدید: ${p.emoji} «${p.name}»`)), res.jarFilled ? 2600 : 1300);
-  if (res.jarFilled) {
-    setTimeout(() => emojiRain(['💦', '🫙', '🥛', '🍆']), 500);
-    showToast(`شیشه‌ی شماره‌ی ${toFa(res.jars)} پر شد! 🫙🤢`);
-    haptic('heavy');
-  }
+    : res.newPerks.forEach(p => showToast(`نشان جدید: ${p.emoji} «${p.name}»`)), delay);
 }
 
 async function fapAction(path, payload) {
@@ -404,7 +464,7 @@ document.addEventListener('click', async ev => {
       const best = d.me.longestSeconds;
       await loadFap(); renderFap();
       showToast(`${fpDur(body.seconds)} — ${body.seconds > (best || 0) ? 'رکورد ماراتن جدید! 🏃' : 'ثبت شد 💦'}`);
-      celebrate(body, body.jarFilled ? 0 : before);
+      celebrate(body, before);
     } else {
       showToast(FP_ERRORS[body?.error] || 'ثبت نشد، دوباره بزن.', 'warn');
       await loadFap(); renderFap();
@@ -418,7 +478,7 @@ document.addEventListener('click', async ev => {
     const before = d.me.jarFill / d.jarSize;
     const { status, body } = await fapAction('/api/fap/log', { minutes: Math.round(minutes), days_ago: days });
     closeSheet();
-    if (status === 200) { await loadFap(); renderFap(); showToast('ثبت شد 💦'); celebrate(body, body.jarFilled ? 0 : before); }
+    if (status === 200) { await loadFap(); renderFap(); showToast('ثبت شد 💦'); celebrate(body, before); }
     else showToast('ثبت نشد.', 'bad');
   }
   if (a === 'min') { const inp = document.getElementById('fpMin'); if (inp) inp.value = el.dataset.v; document.querySelectorAll('.fp-min').forEach(b => b.classList.toggle('on', b === el)); }
