@@ -48,7 +48,7 @@ function cardHtml(p, total, opts = {}) {
 
 function cardsView() {
   const d = fap.data;
-  if (!d || !d.me) return `${heading('کلکسیون کارت‌ها')}<div class="card"><div class="empty-state">⏳ در حال باز کردن آلبوم…</div></div>`;
+  if (!d || !d.me) return `${heading('دستاوردها')}<div class="card"><div class="empty-state">⏳ در حال باز کردن آلبوم…</div></div>`;
   const list = d.me.perkList || [];
   const total = list.length, got = list.filter(p => p.got);
   const counts = RARITY_ORDER.map(r => {
@@ -58,12 +58,13 @@ function cardsView() {
   const shown = list.filter(p => cards.filter === 'all' || p.rarity === cards.filter);
   const tabs = [['all', 'All']].concat(RARITY_ORDER.map(r => [r, RARITY[r].fa]))
     .map(([k, l]) => `<button class="tc-tab ${cards.filter === k ? 'on' : ''} ${k !== 'all' ? 'r-' + k : ''}" data-tc="filter" data-k="${k}">${l}</button>`).join('');
-  return `${heading('کلکسیون کارت‌ها', `${toFa(got.length)} از ${toFa(total)} کارت`)}
+  return `${heading('دستاوردها', `${toFa(got.length)} از ${toFa(total)} کارت`)}
     <section class="tc-summary">
       <div class="tc-progress"><span style="width:${total ? got.length / total * 100 : 0}%"></span></div>
       <div class="tc-counts">${counts}</div>
     </section>
     <div class="tc-tabs">${tabs}</div>
+    <div class="tc-cat"><span>${i('droplets')}</span><b>جق‌شمار</b><small>${toFa(got.length)}/${toFa(total)}</small></div>
     <div class="tc-grid">${shown.map(p => cardHtml(p, total)).join('')}</div>`;
 }
 
@@ -186,12 +187,12 @@ window.cardDeck = () => {
   if (!d || !d.me || !d.me.perkList) return '';
   const list = d.me.perkList, got = list.filter(p => p.got);
   const top = got.slice().sort((a, b) => RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity) || b.number - a.number).slice(0, 3);
+  // the real trading cards, in miniature (they scale with their width)
   const slot = p => p
-    ? `<button class="deck-card r-${p.rarity}" data-go="cards"><span class="deck-face"><i class="deck-gem">${RARITY[p.rarity].gem}</i>${cardArt(p, 'deck-img') || `<span class="deck-art">${p.emoji}</span>`}</span><b>${e(p.name)}</b></button>`
-    : '<button class="deck-card empty" data-go="cards"><span class="deck-face"><span class="deck-art">？</span></span><b>خالی</b></button>';
-  return `<section><div class="section-heading"><h2>کارت‌های برترت</h2><button class="link-btn" data-go="cards">${toFa(got.length)} از ${toFa(list.length)} ${i('chevron-left')}</button></div>
-    <nav class="deck" aria-label="کارت‌های برتر">${[0, 1, 2].map(k => slot(top[k])).join('')}
-      <button class="qa purple" data-go="cards"><span>🃏</span>همه‌ی کارت‌ها</button></nav></section>`;
+    ? `<button class="deck-mini" data-go="cards" aria-label="${e(p.name)}، ${RARITY[p.rarity].fa}">${cardHtml(p, list.length)}</button>`
+    : `<button class="deck-mini" data-go="cards" aria-label="هنوز کارتی نیست"><div class="tc locked r-common"><div class="tc-inner"><div class="tc-face tc-back"><div class="tc-back-ring"><span>💦</span></div><b>جق‌شمار</b></div></div></div></button>`;
+  return `<section><div class="section-heading"><h2>کارت‌های برترت</h2><button class="link-btn" data-go="cards">دستاوردها ${toFa(got.length)}/${toFa(list.length)} ${i('chevron-left')}</button></div>
+    <nav class="deck deck-cards" aria-label="کارت‌های برتر">${[0, 1, 2].map(k => slot(top[k])).join('')}</nav></section>`;
 };
 
 /* Home: your best card on display (highest rarity, then the rarest number), and the way in. */

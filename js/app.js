@@ -231,9 +231,9 @@ function renderStatus() {
 }
 
 /* ---------------------------------------------------------- navigation */
-const TITLES = { home: 'خانه', cases: 'پرونده‌ها', league: 'لیگ', fap: 'جق‌شمار', me: 'من', rankings: 'رتبه‌بندی', news: 'خبرها', cards: 'کلکسیون کارت‌ها' };
+const TITLES = { home: 'خانه', cases: 'پرونده‌ها', league: 'لیگ', fap: 'جق‌شمار', me: 'من', rankings: 'رتبه‌بندی', news: 'خبرها', cards: 'دستاوردها' };
 const TABS = ['home', 'cases', 'league', 'fap', 'me'];
-const PARENT = { rankings: 'home', news: 'home', cards: 'fap' };   // pushed pages, opened from home
+const PARENT = { rankings: 'home', news: 'home', cards: 'home' };   // pushed pages, opened from home
 const scrollMemory = {};
 let pendingScreen = null, sheetPopping = false;   // sheetPopping: a back() for the sheet is already on its way
 function popSheetEntry() { if (!sheetPopping) { sheetPopping = true; history.back(); } }
@@ -312,7 +312,7 @@ function render() {
   renderStatus();
   const views = { home: homeView, cases: casesView, league: () => '<div id="leagueBox"></div>', fap: () => '<div id="fapBox"></div>', cards: () => '<div id="cardsBox"></div>', me: meView, rankings: rankingsView, news: newsView };
   $('#content').innerHTML = state.mode === 'loading' ? skeletonView() : views[state.screen]();
-  const navName = { rankings: 'home', news: 'home', cards: 'fap' }[state.screen] || state.screen;
+  const navName = { rankings: 'home', news: 'home', cards: 'home' }[state.screen] || state.screen;
   $$('.nav-btn').forEach(b => b.toggleAttribute('aria-current', b.dataset.screen === navName));
   $('#caseBadge').hidden = !pendingCases().length;
   document.title = `${TITLES[state.screen]}، عزیزم`;
@@ -589,7 +589,7 @@ function settingsList() {
   return `<div class="settings-group"><p class="group-label">برادری</p>
   <section class="surface grouped settings">
     <button class="settings-row" data-go="rankings">${i('trophy')}<span>رتبه‌بندی</span>${i('chevron-left')}</button>
-    <button class="settings-row" data-go="cards">${i('layers')}<span>کلکسیون کارت‌ها</span>${i('chevron-left')}</button>
+    <button class="settings-row" data-go="cards">${i('layers')}<span>دستاوردها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="history">${i('clock-3')}<span>تاریخچه‌ی پرونده‌ها</span>${i('chevron-left')}</button>
     <button class="settings-row" data-action="rules">${i('shield-check')}<span>قانون دادگاه و امتیازها</span>${i('chevron-left')}</button>
   </section></div>
