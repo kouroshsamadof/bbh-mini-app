@@ -321,7 +321,7 @@ function ballot(c, featured = false) {
         <span><i class="vote-ic">${i(voted === ch ? 'check' : labels[ch][1])}</i>${labels[ch][0]}</span><b>${toFa(ch === 'strike' ? c.strikes : c.clears)}</b></button>`).join('')}
     </div>`}
     <div class="vote-progress" role="img" aria-label="${toFa(c.strikes)} ${labels.strike[0]}، ${toFa(c.clears)} ${labels.clear[0]}"><span style="width:${total ? c.strikes / total * 100 : 0}%"></span></div>
-    <div class="ballot-footer"><span>${i('users')}${toFa(total)} رأی</span><span class="timer">${i('clock-3')}<span data-closes="${e(c.closes_at)}">${left ? clock(left) : 'تمام شد'}</span></span></div>
+    <div class="ballot-footer"><span>${i('users')}${total ? `${toFa(total)} نفر رأی داده` : 'هنوز کسی رأی نداده'}</span><span class="timer">${i('clock-3')}<span data-closes="${e(c.closes_at)}">${left ? clock(left) : 'تمام شد'}</span></span></div>
     ${canClose ? `<button class="btn soft wide" data-action="close-case" data-case="${c.id}">${i('check-check')}اعلام نتیجه</button>` : ''}
     ${voted && left ? `<p class="form-hint">${i('check-check')}تا پایان زمان می‌توانی رأیت را عوض کنی.</p>` : ''}
   </article>`;
@@ -396,7 +396,7 @@ function historyCard(c) {
     <div class="history-meta"><span>${c.appeal_of ? `تجدیدنظر پرونده‌ی ${toFa(c.appeal_of)}` : `پرونده‌ی ${toFa(c.id)}`}</span><span>${fmtDate(c.closes_at)}</span></div>
     ${person(memberById(c.target_id) || { id: c.target_id, name: c.target_name }, `${c.appeal_of ? 'درخواست از' : 'ثبت‌شده توسط'} ${e(c.proposer_name || '')}`)}
     ${c.reason ? `<p class="case-reason">${e(c.reason)}</p>` : ''}
-    <div class="history-result"><span class="badge ${result[0]}">${i(result[1])}${result[2]}</span><span>${toFa(c.strikes)} / ${toFa(c.clears)} رأی</span>${c.my_vote ? `<span class="muted small">رأی تو: ${labels[c.my_vote]?.[0] || ''}</span>` : ''}</div>
+    <div class="history-result"><span class="badge ${result[0]}">${i(result[1])}${result[2]}</span>${c.strikes + c.clears ? `<span class="tally">${toFa(c.strikes)} ${labels.strike[0]}، ${toFa(c.clears)} ${labels.clear[0]}</span>` : ''}${c.my_vote ? `<span class="muted small">رأی تو: ${labels[c.my_vote]?.[0] || ''}</span>` : ''}</div>
     ${appealLine}
   </article>`;
 }
