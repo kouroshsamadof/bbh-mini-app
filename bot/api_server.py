@@ -739,13 +739,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(403, {"error": "register first"})
             return True
         conn, uid = _fap_conn(), user["id"]
-        alert = None          # (kind, result) to push to the crew after answering
+        alert = None          # (kind, result) to push to the crew before answering
+        reply = []
+
+        def respond(status, body):
+            reply[:] = [status, body]
         try:
             with _lock:
                 if path == "/api/fap/start":
                     res = faps.start(conn, uid)
                     alert = ("start", res) if res["alert"] else None
-                    self._send_json(200, {"ok": True, **res})
+                    respond(200, {"ok": True, **res})
                 elif path == "/api/fap/stop":
                     try:
                         res = faps.stop(conn, uid)
@@ -754,15 +758,15 @@ class Handler(BaseHTTPRequestHandler):
                             alert = ("cancel", None)
                         raise
                     alert = ("finish", res)
-                    self._send_json(200, {"ok": True, **res})
+                    respond(200, {"ok": True, **res})
                 elif path == "/api/fap/cancel":
                     if faps.cancel(conn, uid):
                         alert = ("cancel", None)
-                    self._send_json(200, {"ok": True})
+                    respond(200, {"ok": True})
                 elif path == "/api/fap/log":
                     res = faps.log(conn, uid, data.get("minutes"), data.get("days_ago", 0))
                     alert = ("log", res)
-                    self._send_json(200, {"ok": True, **res})
+                    respond(200, {"ok": True, **res})
                 elif path == "/api/fap/cheer":
                     target = data.get("user_id")
                     if not isinstance(target, int) or isinstance(target, bool):
@@ -772,20 +776,20 @@ class Handler(BaseHTTPRequestHandler):
                         names = league._names(conn)
                         title, body = faps.alert_for("cheer", "", cheerer=names.get(uid, "یکی"))
                         push.send(DB_PATH, conn, _lock, title, body, "./?screen=fap", f"cheer-{target}", to=[target])
-                    self._send_json(200, {"ok": True, "sent": sent})
+                    respond(200, {"ok": True, "sent": sent})
                 elif path == "/api/fap/mute":
                     faps.set_muted(conn, uid, bool(data.get("muted")))
-                    self._send_json(200, {"ok": True})
+                    respond(200, {"ok": True})
                 elif path == "/api/fap/delete":
                     sid = data.get("id")
                     if not isinstance(sid, int) or isinstance(sid, bool):
                         raise faps.FapError("invalid session")
                     faps.delete(conn, uid, sid)
-                    self._send_json(200, {"ok": True})
+                    respond(200, {"ok": True})
                 else:
-                    self._send_json(404, {"error": "not found"})
+                    respond(404, {"error": "not found"})
         except faps.FapError as error:
-            self._send_json(error.status, {"error": str(error)})
+            respond(error.status, {"error": str(error)})
         if alert:
             try:
                 name = league._names(conn).get(uid) or user.get("first_name") or "یکی"
@@ -795,6 +799,8 @@ class Handler(BaseHTTPRequestHandler):
                               exclude={uid} | faps.muted(conn))
             except Exception:
                 logger.exception("fap alert failed")
+        if reply:
+            self._send_json(*reply)
         return True
 
     def _league_post(self, path, user, data):
