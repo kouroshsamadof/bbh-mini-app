@@ -329,7 +329,6 @@ function renderFap() {
     </section>
     ${jarCard(d)}
     ${statsCard(d.me)}
-    ${window.cardsPreview ? cardsPreview(d) : perksCard(d.me)}
     ${boardCard(d)}
     ${stainMap(d)}`;
   fap.shelfShown = true;   // the jars drop onto the shelf once, not on every refresh
