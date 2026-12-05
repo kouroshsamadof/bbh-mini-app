@@ -191,13 +191,15 @@ window.cardDeck = () => {
   const d = typeof fap !== 'undefined' && fap.data;
   if (!d || !d.me || !d.me.perkList) return '';
   const list = d.me.perkList, got = list.filter(p => p.got);
-  const top = got.slice().sort((a, b) => RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity) || b.number - a.number).slice(0, 3);
-  // the real trading cards, in miniature (they scale with their width)
-  const slot = p => p
-    ? `<button class="deck-mini" data-go="cards" aria-label="${e(p.name)}، ${RARITY[p.rarity].fa}">${cardHtml(p, list.length)}</button>`
-    : `<button class="deck-mini" data-go="cards" aria-label="هنوز کارتی نیست"><div class="tc locked r-common"><div class="tc-inner"><div class="tc-face tc-back"><div class="tc-back-ring"><span>💦</span></div><b>جق‌شمار</b></div></div></div></button>`;
-  return `<section><div class="section-heading"><h2>کارت‌های برترت</h2><button class="link-btn" data-go="cards">دستاوردها ${toFa(got.length)}/${toFa(list.length)} ${i('chevron-left')}</button></div>
-    <nav class="deck deck-cards" aria-label="کارت‌های برتر">${[0, 1, 2].map(k => slot(top[k])).join('')}</nav></section>`;
+  const best = got.slice().sort((a, b) => RARITY_ORDER.indexOf(a.rarity) - RARITY_ORDER.indexOf(b.rarity) || b.number - a.number);
+  // fewer than three? fill the row with the locked cards you're closest to: easiest rarity first,
+  // then deck order (the deck runs roughly from easiest to hardest)
+  const next = list.filter(p => !p.got).sort((a, b) => RARITY_ORDER.indexOf(b.rarity) - RARITY_ORDER.indexOf(a.rarity) || a.number - b.number);
+  const top = best.slice(0, 3).concat(next.slice(0, Math.max(0, 3 - best.length)));
+  // the real trading cards, in miniature (they scale with their width); locked ones show their mystery face
+  const slot = p => `<button class="deck-mini" data-go="cards" aria-label="${p.got ? e(p.name) : 'کارت قفل'}، ${RARITY[p.rarity].fa}">${cardHtml(p, list.length)}</button>`;
+  return `<section><div class="section-heading"><h2>${best.length ? 'کارت‌های برترت' : 'کارت‌های بعدیت'}</h2><button class="link-btn" data-go="cards">دستاوردها ${toFa(got.length)}/${toFa(list.length)} ${i('chevron-left')}</button></div>
+    <nav class="deck deck-cards" aria-label="کارت‌های برتر">${top.map(slot).join('')}</nav></section>`;
 };
 
 /* Home: your best card on display (highest rarity, then the rarest number), and the way in. */
