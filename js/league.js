@@ -342,15 +342,20 @@ function feedCard(s) {
     const photos = d.entries.flatMap(e => e.items.filter(t => t.hasPhoto && t.status === 'active'));
     const rows = d.entries.map(e => {
       const active = e.items.filter(t => t.status === 'active');
+      const byHabit = new Map(e.items.map(t => [t.habit, t]));
       const shots = active.filter(t => t.hasPhoto);
+      const full = active.length === total;
+      // every season habit as a small icon: lit = done, dim = not done, struck = capped
+      const icons = s.habits.map(h => {
+        const t = byHabit.get(h.key);
+        return `<span class="lf-ico ${t ? t.status : 'none'}" title="${lgEsc(h.name)}">${lgEmoji(h.key)}</span>`;
+      }).join('');
+      const stack = shots.slice(0, 3).map(t => `<button class="lf-thumb" data-lg="view" data-day="${d.day}" data-checkin="${t.checkinId}" aria-label="عکس ${lgEsc(habitName(s, t.habit))}"><img data-photo="${t.checkinId}" alt="" draggable="false" /></button>`).join('');
       return `<div class="lf-row">
-        ${avatarHtml(e.name, e.userId, 38)}
-        <div class="lf-body">
-          <div class="lf-who"><b>${lgEsc(e.name)}</b><span class="lf-score ${active.length === total ? 'full' : ''}">${toFa(active.length)}/${toFa(total)}</span>${active.length === total ? '<span class="lf-perfect">روز کامل 🔥</span>' : ''}</div>
-          <div class="lf-habits">${e.items.map(t => `<span class="lf-chip ${t.status}" title="${lgEsc(habitName(s, t.habit))}">${lgEmoji(t.habit)}<small>${lgEsc(habitName(s, t.habit))}</small>${t.status === 'capped' ? '<em>کپ</em>' : ''}</span>`).join('')}</div>
-          ${shots.length ? `<div class="lf-shots">${shots.map(t => `<button class="lf-shot" data-lg="view" data-day="${d.day}" data-checkin="${t.checkinId}" aria-label="عکس ${lgEsc(habitName(s, t.habit))}"><img data-photo="${t.checkinId}" alt="" draggable="false" /><span>${lgEmoji(t.habit)}</span></button>`).join('')}</div>` : ''}
-        </div>
-        <time>${feedTime(e.items[e.items.length - 1].time)}</time>
+        ${avatarHtml(e.name, e.userId, 30)}
+        <span class="lf-name">${lgEsc(e.name)}${full ? ' 🔥' : ''}</span>
+        <span class="lf-icos">${icons}</span>
+        <span class="lf-stack">${stack}${shots.length > 3 ? `<b>+${toFa(shots.length - 3)}</b>` : ''}</span>
       </div>`;
     }).join('');
     return `<section class="lf-day">
@@ -359,7 +364,7 @@ function feedCard(s) {
     </section>`;
   }).join('');
   return `<div class="card lg-feed">
-    <div class="card-head"><h2>${i('book-open')}دفترچه‌ی لیگ</h2><span class="chip">کی چی کار کرد</span></div>
+    <div class="card-head"><h2>${i('book-open')}دفترچه‌ی لیگ</h2></div>
     ${days || '<div class="empty-state">هنوز کسی تیک نزده.</div>'}
     ${f.more ? `<button class="btn soft lg-wide" data-lg="feed-more" ${league.feedLoading ? 'disabled' : ''}>${league.feedLoading ? 'در حال بارگذاری…' : 'روزهای قبل'}</button>` : ''}
   </div>`;

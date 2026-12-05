@@ -229,34 +229,27 @@ img[data-photo]{-webkit-touch-callout:none;-webkit-user-select:none;user-select:
 .lg-thumb-btn,.lg-cap-photo-btn{padding:0;border:0;background:none;border-radius:10px;cursor:zoom-in}
 .lg-cap-photo-btn{display:block;width:100%;border-radius:14px}
 
-/* دفترچه‌ی لیگ — activity log */
-.lg-feed{display:grid;gap:6px}
-.lf-day{display:grid;gap:2px}
-.lf-day + .lf-day{margin-top:8px;padding-top:12px;border-top:2px dashed var(--line)}
-.lf-day-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:2px 2px 6px}
-.lf-day-head b{font-size:1rem;font-weight:900}
-.lf-day-head span{font-size:.78rem;font-weight:800;color:var(--muted)}
-.lf-row{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:start;padding:10px 4px;border-radius:16px}
-.lf-row + .lf-row{border-top:1px solid var(--line)}
-.lf-body{display:grid;gap:6px;min-width:0}
-.lf-who{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.lf-who b{font-weight:900}
-.lf-score{font-size:.72rem;font-weight:900;padding:1px 8px;border-radius:999px;background:var(--card-2);color:var(--muted)}
-.lf-score.full{background:color-mix(in srgb,var(--green) 18%,transparent);color:var(--green-d)}
-.lf-perfect{font-size:.72rem;font-weight:900;color:var(--orange-d)}
-.lf-habits{display:flex;flex-wrap:wrap;gap:5px}
-.lf-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 8px 2px 4px;border-radius:999px;background:var(--card-2);font-size:.72rem;font-weight:800}
-.lf-chip .habit-ico{width:20px;height:20px}
-.lf-chip.capped{opacity:.55;text-decoration:line-through}
-.lf-chip em{font-style:normal;color:var(--red);text-decoration:none}
-.lf-shots{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
-.lf-shots::-webkit-scrollbar{display:none}
-.lf-shot{position:relative;flex:none;width:76px;height:76px;padding:0;border:0;border-radius:14px;overflow:hidden;background:var(--card-2);cursor:zoom-in;transition:transform .15s var(--ease-out)}
-.lf-shot:active{transform:scale(.95)}
-.lf-shot img{width:100%;height:100%;object-fit:cover;display:block}
-.lf-shot span{position:absolute;bottom:4px;inset-inline-start:4px}
-.lf-shot .habit-ico{width:22px;height:22px;box-shadow:0 1px 4px rgb(0 0 0 / .3)}
-.lf-row time{font-size:.72rem;font-weight:800;color:var(--muted);padding-top:4px}
+/* دفترچه‌ی لیگ — activity log: one compact line per person */
+.lg-feed{display:grid;gap:4px}
+.lf-day{display:grid}
+.lf-day + .lf-day{margin-top:6px;padding-top:8px;border-top:1px solid var(--line)}
+.lf-day-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 2px 4px}
+.lf-day-head b{font-size:.85rem;font-weight:900}
+.lf-day-head span{font-size:.7rem;font-weight:800;color:var(--muted)}
+.lf-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:8px;align-items:center;min-height:40px;padding:3px 2px}
+.lf-name{font-size:.85rem;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lf-icos{display:flex;gap:3px}
+.lf-ico{display:grid;place-items:center}
+.lf-ico .habit-ico{width:20px;height:20px;border-radius:7px}
+.lf-ico .habit-ico svg{width:12px;height:12px}
+.lf-ico.none{opacity:.22;filter:grayscale(1)}
+.lf-ico.capped{opacity:.4;position:relative}
+.lf-ico.capped::after{content:"";position:absolute;inset:45% -2px auto;height:2px;background:var(--red);transform:rotate(-30deg)}
+.lf-stack{display:flex;align-items:center;min-width:0}
+.lf-thumb{width:28px;height:28px;padding:0;border:2px solid var(--card);border-radius:8px;overflow:hidden;background:var(--card-2);cursor:zoom-in}
+.lf-thumb + .lf-thumb{margin-inline-start:-10px}
+.lf-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.lf-stack b{margin-inline-start:4px;font-size:.68rem;font-weight:900;color:var(--muted)}
 
 /* Full-screen photo viewer (js/viewer.js) */
 .pv{position:fixed;inset:0;z-index:200;display:none;flex-direction:column;background:rgb(6 10 12 / calc(.96 * var(--pv-fade,1)));color:#fff;touch-action:none;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
