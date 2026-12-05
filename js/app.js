@@ -64,10 +64,40 @@ function personColor(id) {
   return PERSON_COLORS[(k >= 0 ? k : Math.abs(Number(id) || 0)) % PERSON_COLORS.length];
 }
 const initial = name => [...(name || '؟').trim()][0] || '؟';
+/* Profile photos: fetched once per version (they need the auth header), kept as blob URLs, and put
+   on every avatar of that person. Until it arrives the coloured initial shows. */
+const photoUrls = {};          // "id:version" -> blob URL
+const photoLoading = new Set();
 function avatarHtml(name, id, size = 44, extra = '') {
-  const style = ` style="--a:${personColor(id)};${size ? `--s:${size}px` : ''}"`;
-  return `<span class="avatar ${extra}"${style} aria-hidden="true">${e(initial(name))}</span>`;
+  const v = memberById(id)?.photo, key = v ? `${Number(id)}:${v}` : '';
+  const url = key && photoUrls[key];
+  const style = ` style="--a:${personColor(id)};${size ? `--s:${size}px;` : ''}${url ? `background-image:url(${url});` : ''}"`;
+  return `<span class="avatar ${extra} ${url ? 'has-photo' : ''}"${style} ${key && !url ? `data-photo="${key}"` : ''} aria-hidden="true">${e(initial(name))}</span>`;
 }
+async function loadAvatarPhotos(root = document) {
+  for (const el of root.querySelectorAll('.avatar[data-photo]')) {
+    const key = el.dataset.photo;
+    if (photoUrls[key]) { showPhoto(key); continue; }
+    if (photoLoading.has(key)) continue;
+    photoLoading.add(key);
+    const [id, v] = key.split(':');
+    try {
+      const res = await fetch(`${API_BASE}/api/avatar/${id}?v=${v}`, { headers: authHeaders() });
+      if (res.ok) { photoUrls[key] = URL.createObjectURL(await res.blob()); showPhoto(key); }
+    } catch (_) { /* the initial stays */ }
+    photoLoading.delete(key);
+  }
+}
+function showPhoto(key) {
+  document.querySelectorAll(`.avatar[data-photo="${key}"]`).forEach(el => {
+    el.style.backgroundImage = `url(${photoUrls[key]})`;
+    el.classList.add('has-photo');
+    el.removeAttribute('data-photo');
+  });
+}
+// avatars are drawn by many screens (league, fap, cards…): pick up new ones wherever they appear
+new MutationObserver(() => { if (document.querySelector('.avatar[data-photo]')) loadAvatarPhotos(); })
+  .observe(document.documentElement, { childList: true, subtree: true });
 const memberById = id => MEMBERS.find(m => m.id === Number(id)) || null;
 const nameOf = (id, fallback) => memberById(id)?.name || fallback || 'عضو پیشین';
 const sortedByFinal = () => [...MEMBERS].sort((a, b) => (b.final - a.final) || a.name.localeCompare(b.name, 'fa'));
@@ -493,7 +523,7 @@ function meView() {
   return `${heading('پروفایل من')}
   <div class="stack">
     <section class="identity">
-      <div class="identity-top">${avatarHtml(me.name, me.id, 76, 'lg')}<div><h2>${e(me.name)}</h2><p class="muted">${me.username ? `<bdi>@${e(me.username)}</bdi>` : 'عضو برادری'}</p></div></div>
+      <div class="identity-top"><button class="avatar-edit" data-action="photo" aria-label="عکس پروفایل">${avatarHtml(me.name, me.id, 76, 'lg')}<span class="avatar-cam">${i('camera')}</span></button><div><h2>${e(me.name)}</h2><p class="muted">${me.username ? `<bdi>@${e(me.username)}</bdi>` : 'عضو برادری'}</p></div></div>
       <div class="identity-details"><div class="k-yellow"><strong>${signed(s.final)}</strong><small>امتیاز</small></div><div class="k-blue"><strong>${toFa(rank)}</strong><small>رتبه</small></div><div class="k-red"><strong>${toFa(s.strikesLeft)}</strong><small>استرایک</small></div></div>
       <button class="settings-row ability-row" data-action="edit-ability"><span><small>توانایی شخصی</small><strong>${e(me.ability || 'یک ویژگی برای خودت بنویس')}</strong></span>${i('chevron-left')}</button>
     </section>
@@ -868,6 +898,57 @@ function memberSheet(id) {
     ${isAdmin && !own ? `<button class="btn danger wide gap" data-action="delete-member" data-id="${m.id}">حذف عضو</button>` : ''}`);
 }
 
+/* ---------------------------------------------------------- profile photo */
+function photoSheet() {
+  const me = state.me, has = !!memberById(me.id)?.photo;
+  openSheet('عکس پروفایل', 'همه‌ی بچه‌ها همین رو کنار اسمت می‌بینن', `
+    <div class="photo-preview">${avatarHtml(me.name, me.id, 120, 'lg')}</div>
+    <div class="button-row"><button class="btn primary" data-action="photo-pick">${i('camera')}${has ? 'عوض کردن عکس' : 'انتخاب عکس'}</button>
+    ${has ? '<button class="btn danger" data-action="photo-remove">حذف عکس</button>' : ''}</div>
+    <p class="form-help">وسط عکس به شکل مربع بریده می‌شه.</p>`);
+}
+function pickProfilePhoto() {
+  let input = document.getElementById('profilePhotoInput');
+  if (!input) {
+    input = document.createElement('input');
+    input.type = 'file'; input.accept = 'image/*'; input.id = 'profilePhotoInput'; input.hidden = true;
+    document.body.appendChild(input);
+    input.addEventListener('change', () => { const f = input.files && input.files[0]; input.value = ''; if (f) uploadProfilePhoto(f); });
+  }
+  input.click();
+}
+/* Centre-crop to a square and shrink to 320px, so the upload is a few dozen KB. */
+function squarePhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const side = Math.min(img.width, img.height), out = 320;
+      const c = document.createElement('canvas');
+      c.width = c.height = out;
+      c.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, out, out);
+      c.toBlob(b => (b ? resolve(b) : reject(new Error('encode'))), 'image/jpeg', 0.85);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('not an image')); };
+    img.src = url;
+  });
+}
+async function uploadProfilePhoto(file) {
+  let blob;
+  try { blob = await squarePhoto(file); } catch (_) { showToast('این فایل عکس نیست.', 'bad'); return; }
+  showToast('در حال آپلود عکس…');
+  const res = await fetch(API_BASE + '/api/avatar', { method: 'POST', headers: { ...authHeaders(), 'Content-Type': 'image/jpeg' }, body: blob }).catch(() => null);
+  const body = res ? await res.json().catch(() => null) : null;
+  if (!res || res.status !== 200 || !body?.photo) { showToast('عکس ذخیره نشد، دوباره امتحان کن.', 'bad'); return; }
+  const m = memberById(state.me.id);
+  if (m) m.photo = body.photo;
+  photoUrls[`${state.me.id}:${body.photo}`] = URL.createObjectURL(blob);   // show it right away
+  haptic('medium');
+  closeSheet();
+  render();
+  showToast('عکس پروفایلت عوض شد 📸');
+}
+
 function rulesSheet() {
   openSheet('قانون دادگاه و امتیازها', 'همان قانون ربات.', `<ul class="rules-list">
     <li>اخطار ۱ امتیاز منفی، استرایک ۳ امتیاز منفی، امتیاز مثبت ۱ امتیاز.</li>
@@ -957,6 +1038,13 @@ document.addEventListener('click', async ev => {
   if (a === 'write-news') newsSheet();
   if (a === 'edit-ability') abilitySheet();
   if (a === 'rules') rulesSheet();
+  if (a === 'photo') requireMember(photoSheet);
+  if (a === 'photo-pick') pickProfilePhoto();
+  if (a === 'photo-remove') {
+    const r = await post('/api/avatar/remove');
+    if (r.status === 200) { const m = memberById(state.me.id); if (m) m.photo = null; closeSheet(); render(); showToast('عکس حذف شد.'); }
+    else showToast('حذف نشد.', 'bad');
+  }
   if (a === 'member') memberSheet(Number(el.dataset.id));
   if (a === 'history') { state.caseView = 'history'; showScreen('cases'); }
   if (a === 'back') history.back();

@@ -43,6 +43,7 @@ jobs:
           "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_push.py'
           "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_group_feed.py'
           "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_faps.py'
+          "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_avatars.py'
           "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_league.py'
           "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_league_api.py'
           "$RUNNER_TEMP/azizam-tests/bin/python" -m unittest discover -s bot -p 'test_kudos.py'

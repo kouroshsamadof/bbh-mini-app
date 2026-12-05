@@ -36,6 +36,7 @@ load_dotenv()
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import avatars
 import faps
 import kudos
 import league
@@ -187,6 +188,18 @@ def _get_conn():
 
 _reactions_ready = None
 _faps_ready = None
+_avatars_ready = None
+
+
+def _avatar_conn():
+    """Connection with the member_photos table guaranteed to exist."""
+    global _avatars_ready
+    conn = _get_conn()
+    if _avatars_ready is not conn:
+        with _lock:
+            avatars.ensure_schema(conn)
+        _avatars_ready = conn
+    return conn
 
 
 def _fap_conn():
@@ -348,6 +361,7 @@ def build_state():
     sm = stats_map()
     ab = abilities_map()
     ra = stat_rating_averages_map()
+    photos = avatars.versions(_avatar_conn())
     out_members = []
     for m in members:
         pid = m["user_id"]
@@ -365,6 +379,7 @@ def build_state():
             "ability": ab.get(pid),
             "stats": {k: sm.get(pid, {}).get(k, 0) for k in ("iq", "comedy", "simp", "retardness")},
             "ratingAvg": {k: ra.get(pid, {}).get(k, 0) for k in ("iq", "comedy", "simp", "retardness")},
+            "photo": photos.get(pid),          # version of their profile photo, or None
         })
     return out_members
 
@@ -628,6 +643,25 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, {"feed": kudos.feed(conn), "givenToday": kudos.given_today(conn, user["id"]),
                                   "dailyLimit": kudos.DAILY_LIMIT, "sameTargetDays": kudos.SAME_TARGET_DAYS})
             return
+        if path.startswith("/api/avatar/"):
+            user = _request_user(self.headers)
+            if not user:
+                self._send_json(401, {"error": "not authorized"})
+                return
+            tail = path.rsplit("/", 1)[-1]
+            body = avatars.read(_avatar_conn(), DB_PATH, int(tail)) if tail.isdigit() else None
+            if body is None:
+                self._send_json(404, {"error": "no photo"})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "private, max-age=31536000, immutable")   # the URL carries ?v=
+            for k, v in _cors_headers():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if path.startswith("/api/league/photo/"):
             user = _request_user(self.headers)
             if not user:
@@ -870,6 +904,38 @@ class Handler(BaseHTTPRequestHandler):
         user = _request_user(self.headers)
         if not user:
             self._send_json(401, {"error": "not authorized"})
+            return
+        if parsed_path in ("/api/avatar", "/api/avatar/remove"):
+            if not _can_create_case(user):
+                self._send_json(403, {"error": "register first"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if parsed_path == "/api/avatar/remove":
+                if 0 < length <= 16384:
+                    self.rfile.read(length)
+                with _lock:
+                    avatars.remove(_avatar_conn(), DB_PATH, user["id"])
+                self._send_json(200, {"ok": True})
+                return
+            if not 0 < length <= avatars.MAX_BYTES:
+                if 0 < length <= 4 * avatars.MAX_BYTES:
+                    self.rfile.read(length)
+                self._send_json(413, {"error": "photo must be at most 250 KB"})
+                return
+            if (self.headers.get("Content-Type") or "").split(";")[0].strip().lower() != "image/jpeg":
+                self._send_json(415, {"error": "send a JPEG image"})
+                return
+            body = self.rfile.read(length)
+            try:
+                with _lock:
+                    version = avatars.save(_avatar_conn(), DB_PATH, user["id"], body)
+            except avatars.AvatarError as error:
+                self._send_json(error.status, {"error": str(error)})
+                return
+            self._send_json(200, {"ok": True, "photo": version})
             return
         if parsed_path == "/api/league/photo":
             if not _can_create_case(user):
