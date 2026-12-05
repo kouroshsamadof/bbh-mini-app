@@ -41,14 +41,14 @@ function cardHtml(p, total, opts = {}) {
       <i class="tc-glare"></i>
     </div>`;
   // a locked card shows a "who's that card?" face: its art as a silhouette, the name hidden
-  const mystery = `<div class="tc-face tc-back tc-mystery">
+  const mystery = `<div class="tc-face tc-front tc-mystery">
       <div class="tc-top"><b>؟؟؟</b><span class="tc-rarity"><bdi>${r.fa} ${r.gem}</bdi></span></div>
       <div class="tc-art tc-silhouette">${cardArt(p, 'tc-img') || `<span class="tc-emoji">${p.emoji}</span>`}<span class="tc-q">?</span></div>
       <div class="tc-how">${i('lock')}<b>${e(p.how)}</b></div>
       <div class="tc-foot"><span>${owners.length ? `${toFa(owners.length)} نفر دارن` : 'هنوز کسی نداره'}</span><span>${cardNo(p, total)}</span></div>
     </div>`;
   return `<div class="tc r-${p.rarity} ${p.got ? 'got' : 'locked'} ${opts.big ? 'big' : ''}" data-card="${p.key}" ${opts.big ? '' : `role="button" tabindex="0" aria-label="${e(p.name)}، ${r.fa}${p.got ? '' : '، قفل'}"`}>
-    <div class="tc-inner">${front}${p.got ? back : mystery}</div>
+    <div class="tc-inner">${p.got ? front + back : mystery}</div>
   </div>`;
 }
 
@@ -94,7 +94,7 @@ function openCard(key, reveal = false) {
     addEventListener('popstate', () => { if (stage.classList.contains('open') && !history.state?.card) { pushedCard = false; closeCard(); } });
   }
   cards.open = key;
-  cards.flipped = !p.got;   // locked cards are held face down
+  cards.flipped = false;    // locked cards have just their mystery face
   stage.innerHTML = `<button class="tc-close" data-tc="close" aria-label="بستن">${i('x')}</button>
     ${cardHtml(p, fap.data.me.perkList.length, { big: true })}
     <p class="tc-hint">${p.got ? 'تکونش بده، بزن روش تا برگرده' : `قفله: ${e(p.how)}`}</p>`;
